@@ -13,3 +13,23 @@
 **Ref:** gap:38 rev:05b9f601e8d34acfba2d83cce1646d03
 source: gap 38
 drafted-by: gap loop (claude-opus-5-5, from untrusted evidence)
+## R2 — Oaklight/toolregistry — reject
+
+**Artifact:** toolregistry v0.21.0, commit 70adcc8 (2026-11-19) — https://github.com/Oaklight/toolregistry
+**Question:** does it enhance the CLI launchpad (this registry) or the internal tool infrastructure (40_mcp-gateway, hermes-adapter)?
+**What it does:** Python library that registers callables, MCP servers, OpenAPI specs and LangChain tools in one in-process registry, emits tool schemas for OpenAI/Anthropic/Gemini, and runs the calls in thread or process pools. Serving over MCP/OpenAPI lives in a second package, toolregistry-server.
+**Evidence:**
+- [verified] read: permissions, discovery, schema_diff, execution_log and the README/pyproject/architecture docs. Not read: admin, executor, OpenAPI/MCP integrations. Not installed, test suite not run.
+- [verified] integrations are langchain, mcp, native, openapi. No adapter for command-line programs.
+- [verified] `_evaluate_policy` returns ALLOW when no policy is set; this registry's planner excludes destructive/unknown hops by default.
+- [verified] one author holds 1072 of 1078 listed commits. [web: GitHub API] 67 stars, 48 releases since 2025-03, MIT; toolregistry-server 1 star.
+- [verified] benchmark on a snapshot of the live db (624 enabled rows), 25 queries, 20 with a known target. Rank within all hits:
+  current `search_clis` predicate: hit@5 1/20, zero results 21/25; every term must match, as a substring: 6/20, zero 11/25; SQLite FTS5 bm25: 15/20, zero 0/25; FTS5 + porter: 19/20, zero 0/25; toolregistry SparseIndex with its discovery field weights: 15/20, zero 0/25. ms/query (min of 9): 0.23 / 0.43 / 0.25 / 0.28 / 0.54.
+  The real `search_clis` gives 31 rows for `pdf` and 0 for `pdf text`; `git status` also gives 0. Both multi-word queries are examples in the op's own schema text.
+- Limits: queries and targets were written by the evaluating agent before seeing results, not taken from user logs; weights untuned; toolregistry's min-score and document-frequency filters were not applied. Logged Hermes queries found were mostly one word (`text`, `int`, `file:pdf`).
+- Target queries: send an email, redact pdf, retire stale debt rows, duplicate known pattern numbers, install pre-commit hooks in a repo, register a new memory, check memory grounding, android phone automation, whatsapp messages, capture an insight, dependency advisories, markdown to pdf, create a git worktree for this session, append research entry, record a decision, is a service running on the server, open foundations of a project, download invoices, annotate a floorplan, whatsapp note.
+**Verdict:** reject
+**Justification:** It manages in-process callables; this registry catalogs local command-line programs with health, typed ports and chaining, none of which it has. 40_mcp-gateway already gets MCP serving and auth from FastMCP. Its ranked tool discovery exposed a real gap here, but SQLite FTS5, already used in core/playbooks/index.py, matched or beat it without a dependency.
+**Cost if adopted:** n/a (would add cloudpickle, llm-rosetta and a vendored HTTP/JSON stack to a process that needs none of them).
+**Revisit-if:** a project of ours builds its own Python agent loop that must emit tool schemas for several providers; evaluate llm-rosetta on its own then.
+**Ref:** US-CLIREG-SEARCH-RANK-01

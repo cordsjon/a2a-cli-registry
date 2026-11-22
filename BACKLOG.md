@@ -10,6 +10,22 @@ US-CLIREG-CAPMAP-01 — capability map with real can-do descriptions — AC-01..
 
 ## Ideation
 
+### US-CLIREG-SEARCH-RANK-01: search_cli_catalog: rank multi-word queries with FTS5 instead of whole-phrase substring [0d]
+
+> Origin: RESEARCH R2 (toolregistry evaluation, 2026-11-22). Measured on 624 enabled rows: 21 of 25 queries return nothing today, including the schema text's own examples 'pdf text' and 'git status'; FTS5+porter put 19 of 20 known targets in the top 5.
+
+**As a** agent looking for a tool in the CLI launchpad,
+**I want** search_cli_catalog to return ranked matches for multi-word free-text queries,
+**so that** a plain-language query finds the right CLI instead of an empty list.
+
+**Acceptance Criteria:**
+- [ ] AC-01: Queries 'pdf text' and 'git status' (the examples in core/ops_registry.py) return at least one row
+- [ ] AC-02: On the RESEARCH R2 query set, at least 17 of 20 targets rank in the top 5, as a committed test on a fixture catalog
+- [ ] AC-03: Multi-word results are capped and ordered by relevance; FTS5 OR matching returned up to 581 of 624 rows uncapped
+- [ ] AC-04: Unchanged: an empty query returns the full enabled catalog (hermes-adapter _full_catalog_vocab depends on it) and typed-port queries such as file:pdf keep their current hits
+- [ ] AC-05: plan_cli_chain producer_terms matching is unchanged; the split from the shared predicate in core/catalog/match.py is recorded in DECISIONS.md
+
+**Priority:** P1 · **Effort:** S · **State:** Ideation · **Tags:** `[a2a-cli-registry]` `[search]` `[mcp]`
 ### US-CLIREG-CAPLOOP04-MINORS-01: CAPLOOP-04 final-review minors: typed-output extension filter, NULL-marker semantics, marker agreement [0d]
 
 > Origin: US-CAPLOOP-04 final review (fresh Opus reviewer, 2026-11-06): 6 Minor deferred, 1 fixed incidentally inside the Important fix; the 5 open ones are below. Execution rulings: DECISIONS Q68.
