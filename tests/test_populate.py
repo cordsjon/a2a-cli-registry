@@ -330,3 +330,23 @@ def test_populate_dry_run_reports_dropped_paths(db, clock, tmp_path):
     assert plan["dropped_missing_path"] == ["gone"]
     assert plan["would_remove"] == {"cli_audit": ["gone"]}
     assert db.get(Cli, "gone") is not None
+
+
+def test_populate_keeps_operator_run_and_note(db, clock):
+    """US-CLIREG-SPECKEEP-01 AC-02: populate copied only `smoke` forward, so a
+    hand-set operator_run or note was lost on the next feed run."""
+    import json
+    smoke = {"argv": ["--help"], "expect_exit": 0, "note": "seeded 2026-12-04"}
+    db.add(Cli(slug="tool", lang="python", path="/x", source_class="cli_audit",
+               launch_spec=json.dumps({"kind": "python_module", "entrypoint": "stale",
+                                       "smoke": smoke, "operator_run": True,
+                                       "note": "hand note"})))
+    db.commit()
+    vocab = VocabularyRegistry(registered={"file:pdf", "text:doc"}, aliases={})
+    populate(db, FakeSource([_rec("tool", ["file:pdf"], ["text:doc"])]),
+             [PythonAdapter()], vocab, clock)
+    spec = json.loads(db.get(Cli, "tool").launch_spec)
+    assert spec["entrypoint"] == "tool"            # the adapter's spec replaced the stale one
+    assert spec["smoke"] == smoke                  # smoke.note unchanged inside smoke
+    assert spec["operator_run"] is True             # parity_report H5 reads `is True`
+    assert spec["note"] == "hand note"

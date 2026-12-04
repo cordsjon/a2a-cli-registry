@@ -4,6 +4,7 @@ from sqlmodel import select
 from core.models import Cli, Capability
 from core.capability.model import CapabilityRecord, merge_capabilities, admit_ports
 from core.graph.edges import compute_edges
+from core.spec_keys import OPERATOR_SPEC_KEYS
 
 
 class MassRemovalBreaker(RuntimeError):
@@ -113,13 +114,15 @@ def populate(session, source, adapters, vocab, clock, mass_removal_threshold=0.3
         cli.not_standalone = rec.not_standalone
         cli.last_seen_at = clock.now()
         cli.updated_at = clock.now()
-        # A smoke is hand-authored; the adapter knows nothing about it.
+        # smoke, operator_run and note are hand-set; the adapter knows nothing
+        # about them (US-CLIREG-SPECKEEP-01).
         try:
             old_spec = _json.loads(cli.launch_spec or "{}")
         except ValueError:
             old_spec = {}       # 'install:<url>' placeholder rows are not specs
-        if isinstance(old_spec, dict) and "smoke" in old_spec:
-            launch = {**launch, "smoke": old_spec["smoke"]}
+        if isinstance(old_spec, dict):
+            launch = {**launch,
+                      **{k: old_spec[k] for k in OPERATOR_SPEC_KEYS if k in old_spec}}
         cli.launch_spec = _json.dumps(launch)
         session.add(cli)
 
