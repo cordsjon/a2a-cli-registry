@@ -774,3 +774,14 @@
 **Outcome:** applied
 **Ref:** d6f3574 (at write time)
 **Supersedes:** Q68 — resolved
+
+
+## Q70 — US-CLIREG-SHELLUTIL-07 — tradeoff
+
+**Question:** What do the fs-read and git-ro wrappers bound, and what risk is accepted for v1?
+**Options considered:** sandbox the calling agent / guarded, logged read path only
+**Chosen:** Guarded, logged read path only. argv is model-chosen and wrapper output is untrusted text fed back to the agent, so file content under the roots can carry injected instructions; the wrappers do not bound what the agent does next, since its own terminal tool can run other read commands without approval. Read-only is enforced in-process (guard.py, per-subcommand allowlists, the git config preflight), not by the OS: intended read-only, not OS-enforced. Secrets outside the roots are stopped twice (outside the roots and denied); .env and key files inside the roots by the deny list alone, and for git also by the exclude pathspecs. Wrapper output is not content-redacted; secret-shaped content is redacted where the agent request logs are written instead. The invocations.jsonl row is the evidence that a wrapper ran; the README detection query and kill switch are the response.
+**Decided-by:** agent
+**Justification:** Spec US-CLIREG-SHELLUTIL-07 AC-01 accepted-risk clause; host measurements and the file census stay in the backlog story because this repository is public.
+**Outcome:** applied
+**Ref:** 8019718 (HEAD when logged, not the work commit)

@@ -354,10 +354,12 @@ def _exclude_pathspecs(policy: guard.Policy, toplevel: str) -> list:
 
 
 def main(argv):
+    inv = None
     try:
-        if argv[:1] in (["--help"], ["--self-check"]):
+        if argv[:1] in (["--help"], ["--self-check"]):  # neither writes a log row
             return guard.skeleton_main(argv, SYNOPSIS, extra_check=_git_version_check)
-        deadline = time.monotonic() + guard.DEADLINE_S  # one deadline over every subprocess
+        inv = guard.Invocation("git-ro", argv, _FLAGS)
+        deadline = inv.deadline  # one deadline over every subprocess, from the row's ts
         policy = guard.load_policy()
         sub, repo, rest = _parse_argv(argv)
         opts, revisions, paths = _parse_surface(sub, rest)
@@ -376,15 +378,12 @@ def main(argv):
         elif paths:
             call += ["--", *paths]
         r = guard.run_capped(call, deadline, env=env)
-        sys.stdout.buffer.write(r.stdout)
-        sys.stderr.buffer.write(r.stderr)
-        return r.code
+        return guard.finish(inv, r, r.stdout)  # the log row, then stdout, then stderr
     except guard.Refused as exc:
-        return guard.refuse(exc, SYNOPSIS)
+        return guard.refuse(exc, SYNOPSIS, inv)
     except Exception as exc:  # the one broad handler of the exit contract: a wrapper-side
         # failure must never surface as the tool's own exit 1 (a traceback's exit code)
-        sys.stderr.write(f"refused: internal\n{type(exc).__name__}\n")
-        return 2
+        return guard.internal(exc, inv)
 
 
 if __name__ == "__main__":

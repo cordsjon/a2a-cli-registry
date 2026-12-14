@@ -59,7 +59,7 @@ def test_help_exits_zero_with_synopsis_on_stdout(harness):
     _, run = harness
     r = run("--help")
     assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == SYNOPSIS
+    assert r.stdout.splitlines()[0] == SYNOPSIS  # policy and log paths follow (SHELLUTIL-07)
 
 
 def test_usage_refusal_prints_synopsis_as_second_line(harness):

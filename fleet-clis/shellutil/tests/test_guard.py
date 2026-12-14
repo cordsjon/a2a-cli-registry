@@ -208,7 +208,9 @@ class TestPolicy:
         if has:
             pytest.skip("this interpreter has tomllib")
         write_policy()
-        r = run("ls", str(root), python=SYS_PY, env={"PATH": "/usr/bin:/bin"})
+        # A refused call writes an AC-07 row: the bare env still names the test's state dir.
+        r = run("ls", str(root), python=SYS_PY,
+                env={"PATH": "/usr/bin:/bin", "XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]})
         _refused(r, "policy", "no_tomllib")
         assert "Traceback" not in r.stderr
 

@@ -18,7 +18,6 @@ from __future__ import annotations  # --help runs on the system 3.9 (see test_gu
 import os
 import re
 import sys
-import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "shellutil"))
 
@@ -118,10 +117,12 @@ def _filter_find(stdout: bytes, truncated: bool, policy: guard.Policy) -> bytes:
 
 
 def main(argv):
+    inv = None
     try:
         if argv[:1] in (["--help"], ["--self-check"]):
-            return guard.skeleton_main(argv, SYNOPSIS)
-        deadline = time.monotonic() + guard.DEADLINE_S
+            return guard.skeleton_main(argv, SYNOPSIS)  # neither writes a log row
+        inv = guard.Invocation("fs-read", argv, {"find", *_FLAGS})
+        deadline = inv.deadline  # counts from the row's ts instant
         policy = guard.load_policy()
         if not argv or argv[0].startswith("-"):
             raise guard.Refused("usage")
@@ -136,15 +137,12 @@ def main(argv):
             raise _refused_option(sub)
         r = guard.run_capped(call, deadline)
         out = _filter_find(r.stdout, r.truncated, policy) if sub == "find" else r.stdout
-        sys.stdout.buffer.write(out)
-        sys.stderr.buffer.write(r.stderr)
-        return r.code
+        return guard.finish(inv, r, out)  # the log row, then stdout, then stderr
     except guard.Refused as exc:
-        return guard.refuse(exc, SYNOPSIS)
+        return guard.refuse(exc, SYNOPSIS, inv)
     except Exception as exc:  # the one broad handler of the exit contract: a wrapper-side
         # failure must never surface as the tool's own exit 1 (a traceback's exit code)
-        sys.stderr.write(f"refused: internal\n{type(exc).__name__}\n")
-        return 2
+        return guard.internal(exc, inv)
 
 
 if __name__ == "__main__":

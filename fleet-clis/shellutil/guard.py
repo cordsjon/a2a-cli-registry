@@ -17,7 +17,9 @@ POSIX only (process groups); the wrappers drive POSIX tools.
 """
 from __future__ import annotations
 
+import datetime
 import fnmatch
+import json
 import os
 import re
 import selectors
@@ -305,7 +307,11 @@ def check_path(token: str, policy: Policy) -> str:
     return resolved
 
 
-def refuse(exc: Refused, synopsis: str | None = None) -> int:
+def refuse(exc: Refused, synopsis: str | None = None, inv: Invocation | None = None) -> int:
+    """Write the refusal to stderr, exit 2. With `inv`, the AC-07 row goes first."""
+    if inv is not None and not _log_or_refuse(inv, "refused", exc.reason_class, 2,
+                                              _refusal_detail(exc)):
+        return 2
     lines = [f"refused: {exc.reason_class}"]
     if exc.cause:
         lines.append(f"cause: {exc.cause}")
@@ -313,6 +319,159 @@ def refuse(exc: Refused, synopsis: str | None = None) -> int:
     if exc.reason_class == "usage" and synopsis:
         lines.append(synopsis)
     sys.stderr.write("\n".join(lines) + "\n")
+    return 2
+
+
+# --- invocation log (US-CLIREG-SHELLUTIL-07) --------------------------------------------------
+#
+# One JSON line per wrapper call (not --help, not --self-check) in
+# <state>/shellutil/invocations.jsonl, appended right before the first byte of output, so
+# every output the agent sees has a row behind it. One os.write on an O_APPEND fd, the line
+# under LOG_LINE_MAX bytes: both wrappers append to one file and calls can run concurrently,
+# and that pair is what keeps rows whole. Keys may be added later, never renamed, retyped or
+# removed; readers ignore unknown keys. If the append fails the call is refused `internal`
+# with no row and no second append.
+
+LOG_LINE_MAX = 4096
+ARGV_TRUNCATED = "[argv truncated]"
+
+
+class LogAppendError(Exception):
+    """The invocation-log row could not be written (directory or append)."""
+
+
+def state_dir() -> str:
+    """$XDG_STATE_HOME, else ~/.local/state. A relative XDG value is ignored, as the XDG
+    spec says, so the log path is always absolute."""
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    return xdg if os.path.isabs(xdg) else os.path.join(os.path.expanduser("~"), ".local", "state")
+
+
+def log_path() -> str:
+    return os.path.join(state_dir(), "shellutil", "invocations.jsonl")
+
+
+def _encode(row: dict) -> bytes:
+    # ensure_ascii: argv may carry lone surrogates (undecodable bytes); ASCII output also
+    # makes the byte length the string length.
+    return (json.dumps(row, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _fits(row: dict, argv: list) -> bool:
+    return len(_encode(dict(row, argv=argv))) < LOG_LINE_MAX
+
+
+def encode_row(row: dict) -> bytes:
+    """The row as one line under LOG_LINE_MAX bytes. Only argv is cut: tokens are dropped
+    from the end, the first token that does not fit is cut to what fits, and the literal
+    ARGV_TRUNCATED element ends the list."""
+    argv = list(row["argv"])
+    if _fits(row, argv):
+        return _encode(row)
+    kept = []
+    for tok in argv:
+        if _fits(row, kept + [tok, ARGV_TRUNCATED]):
+            kept.append(tok)
+            continue
+        lo, hi = 0, len(tok)  # longest prefix of tok that fits
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _fits(row, kept + [tok[:mid], ARGV_TRUNCATED]):
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo:
+            kept.append(tok[:lo])
+        break
+    return _encode(dict(row, argv=kept + [ARGV_TRUNCATED]))
+
+
+def log_row(row: dict) -> None:
+    """Append one row: one os.write on an O_APPEND fd (mode 0600) in a 0700 directory."""
+    line = encode_row(row)
+    try:
+        directory = os.path.dirname(log_path())
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(directory, "invocations.jsonl"),
+                     os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            written = os.write(fd, line)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise LogAppendError(type(exc).__name__) from exc
+    if written != len(line):
+        raise LogAppendError("short write")
+
+
+def _iso_ms(wall: float) -> str:
+    """YYYY-MM-DDTHH:MM:SS.mmmZ, UTC."""
+    ms = int(wall * 1000)
+    stamp = datetime.datetime.fromtimestamp(ms // 1000, tz=datetime.timezone.utc)
+    return stamp.strftime("%Y-%m-%dT%H:%M:%S") + f".{ms % 1000:03d}Z"
+
+
+class Invocation:
+    """One wrapper call: its start instant (row `ts`) and the deadline counted from the
+    same instant, the wrapper name and argv as received. `subcommand` is argv[0] when it
+    is one of the wrapper's subcommands, else None."""
+
+    def __init__(self, wrapper: str, argv: list, subcommands) -> None:
+        wall, mono = time.time(), time.monotonic()
+        self.deadline = mono + DEADLINE_S
+        self.ts = _iso_ms(wall)
+        self.wrapper = wrapper
+        self.argv = list(argv)
+        self.subcommand = argv[0] if argv and argv[0] in subcommands else None
+
+    def row(self, outcome: str, reason_class: str | None, exit_code: int,
+            detail: str | None) -> dict:
+        return {"ts": self.ts, "wrapper": self.wrapper, "subcommand": self.subcommand,
+                "argv": self.argv, "outcome": outcome, "reason_class": reason_class,
+                "exit": exit_code, "detail": detail}
+
+
+def _refusal_detail(exc: Refused) -> str | None:
+    """policy rows carry the cause; repo_config and the option type preflight set
+    `detail` on the Refused; every other refusal has none."""
+    if exc.detail is not None:
+        return exc.detail
+    return exc.cause if exc.reason_class == "policy" else None
+
+
+def _log_or_refuse(inv: Invocation, outcome: str, reason_class: str | None,
+                   exit_code: int, detail: str | None) -> bool:
+    """Append the row. On LogAppendError write the internal refusal (no row, no second
+    append) and return False: the caller then returns 2 and writes nothing else."""
+    try:
+        log_row(inv.row(outcome, reason_class, exit_code, detail))
+    except LogAppendError:
+        sys.stderr.write("refused: internal\nLogAppendError\n")
+        return False
+    return True
+
+
+def finish(inv: Invocation, result: Result, stdout: bytes) -> int:
+    """Relay a tool run: the row first, then stdout and stderr (stdout is already fully
+    buffered by run_capped). A timeout is outcome `timeout`, exit 124."""
+    outcome = "timeout" if result.timed_out else "ok"
+    if not _log_or_refuse(inv, outcome, None, result.code, None):
+        return 2
+    sys.stdout.buffer.write(stdout)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(result.stderr)
+    return result.code
+
+
+def internal(exc: Exception, inv: Invocation | None) -> int:
+    """The one broad handler of the exit contract: a wrapper-side failure must never
+    surface as the tool's own exit 1. Logs an `internal` row (detail = class name),
+    except for LogAppendError itself, which already failed to append."""
+    name = type(exc).__name__
+    if inv is not None and not isinstance(exc, LogAppendError):
+        if not _log_or_refuse(inv, "refused", "internal", 2, name):
+            return 2
+    sys.stderr.write(f"refused: internal\n{name}\n")
     return 2
 
 
@@ -376,8 +535,10 @@ def skeleton_main(argv: list, synopsis: str, extra_check=None) -> int:
     """The wrapper skeleton of US-CLIREG-SHELLUTIL-05: --help, --self-check, the policy load
     and the path checks. A call that passes them is refused `usage` until the wrapper stories
     add the subcommands (fs-read: -04, git-ro: -02/-03). `extra_check` goes to self_check()."""
-    if argv[:1] == ["--help"]:
+    if argv[:1] == ["--help"]:  # prints both paths without loading the policy (AC-07)
         print(synopsis)
+        print(f"policy: {POLICY_PATH}")
+        print(f"log: {log_path()}")
         return 0
     if argv[:1] == ["--self-check"]:
         return self_check(extra_check) if len(argv) == 1 else refuse(Refused("usage"), synopsis)
