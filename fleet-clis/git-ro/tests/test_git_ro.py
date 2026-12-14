@@ -294,18 +294,15 @@ class TestContainment:
         assert "inside-commit" in r.stdout and "outside-commit" not in r.stdout
 
     # --- argv forms ---------------------------------------------------------------------
-    @pytest.mark.parametrize("argv,reason", [(("fetch",), "usage"),
-                                             (("push", "origin"), "usage"),
-                                             (("log", "--follow"), "option")])
-    def test_non_allowlisted_forms_are_refused(self, harness, argv, reason):
+    @pytest.mark.parametrize("argv", [("fetch",), ("push", "origin"), ("log", "--follow")])
+    def test_non_allowlisted_forms_are_refused(self, harness, argv):
         # Until -03 these asserted the interim stub's `usage`; the allowlists make
         # `status`, `branch` and `log --oneline` legal, so the pinned forms moved
         # to ones outside every allowlist. The count of TestContainment stays 28.
-        # An unknown subcommand is `usage` unless a - token follows (06 AC-02).
         root, write_policy, make_repo, run = harness
         write_policy()
         repo = make_repo(root / "r")
-        _refused(run(*argv, "--repo", str(repo)), reason)
+        _refused(run(*argv, "--repo", str(repo)), "option")
 
     # A leading `-` token is `option` since US-CLIREG-SHELLUTIL-06 (this AC's interim rule
     # made it `usage`); its case moved to a missing --repo value, so the count stays 28.

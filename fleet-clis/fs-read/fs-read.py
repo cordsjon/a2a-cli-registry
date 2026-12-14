@@ -127,7 +127,7 @@ def main(argv):
         if not argv:
             raise guard.Refused("usage")
         # The option check runs before any usage fault (US-CLIREG-SHELLUTIL-06 AC-02): with
-        # no subcommand yet, or an unknown one, there is no allowlist, so a - token is `option`.
+        # no subcommand yet there is no allowlist, so a leading - token is `option`.
         if argv[0].startswith("-"):
             raise _refused_option(argv[0])
         sub, toks = argv[0], list(argv[1:])
@@ -138,10 +138,7 @@ def main(argv):
             opts, paths = _parse_simple(sub, toks)
             call = [sub, *opts, *(guard.check_path(p, policy) for p in paths)]
         else:
-            for t in toks:
-                if t.startswith("-"):
-                    raise _refused_option(t)
-            raise guard.Refused("usage")
+            raise _refused_option(sub)  # unknown subcommand (Q3371)
         r = guard.run_capped(call, deadline)
         out = _filter_find(r.stdout, r.truncated, policy) if sub == "find" else r.stdout
         return guard.finish(inv, r, out)  # the log row, then stdout, then stderr

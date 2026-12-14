@@ -183,21 +183,22 @@ class TestExitContract:
             assert r.stderr.splitlines()[1] == "RuntimeError"
 
     @pytest.mark.parametrize("wrapper,args", [
-        ("fs-read", ("head", "-z")),                    # unknown option, no path operand
-        ("git-ro", ("status", "-z")),                   # unknown option, no --repo
-        ("git-ro", ("frob", "-x", "--repo", "{root}")),  # unknown subcommand, a - token
+        ("fs-read", ("head", "-z")),                       # unknown option, no path operand
+        ("git-ro", ("status", "-z")),                      # unknown option, no --repo
+        ("git-ro", ("fetch", "--repo", "{root}")),         # unknown subcommand (Q3371)
+        ("git-ro", ("status", "HEAD", "--repo", "{root}")),  # positional where none is taken
     ])
     def test_exit_option_check_runs_before_usage(self, harness, wrapper, args):
         root, write_policy, run = harness
         write_policy()
         _refused(run(*(a.format(root=root) for a in args), wrapper=wrapper), "option")
 
-    @pytest.mark.parametrize("args", [("frob", "--repo", "{root}"),
-                                      ("status", "HEAD", "--repo", "{root}")])
-    def test_exit_shape_faults_are_usage(self, harness, args):
+    @pytest.mark.parametrize("wrapper,args", [("git-ro", ("status",)),        # no --repo
+                                              ("fs-read", ("head", "-n", "1"))])  # no path
+    def test_exit_shape_faults_are_usage(self, harness, wrapper, args):
         root, write_policy, run = harness
         write_policy()
-        _refused(run(*(a.format(root=root) for a in args), wrapper="git-ro"), "usage")
+        _refused(run(*args, wrapper=wrapper), "usage")
 
     def test_exit_missing_file_passes_heads_own_code(self, harness):
         root, write_policy, run = harness

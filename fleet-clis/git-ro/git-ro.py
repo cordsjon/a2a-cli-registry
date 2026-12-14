@@ -153,15 +153,11 @@ def _parse_argv(argv: list) -> tuple:
 
 def _parse_surface(sub: str, rest: tuple) -> tuple:
     """The AC-01 allowlist walk: options, revisions and the -- paths, all judged in-process
-    before any subprocess. Any `-` token outside the subcommand's allowlist refuses
-    `option`. The fourth value is False when a positional stands where the subcommand
-    takes none, a `usage` fault main raises after the walk."""
-    if sub not in _FLAGS:  # unknown subcommand: no allowlist, so any - token is `option`
-        for t in rest:
-            if t.startswith("-"):
-                raise _refused_option(t)
-        raise guard.Refused("usage")
-    opts, revisions, paths, positional_ok = [], [], [], True
+    before any subprocess. Any token outside the subcommand's allowlist refuses `option`,
+    an unknown subcommand and a positional where none is accepted included (Q3371)."""
+    if sub not in _FLAGS:
+        raise _refused_option(sub)
+    opts, revisions, paths = [], [], []
     toks, seen_dd, i = list(rest), False, 0
     while i < len(toks):
         t = toks[i]
@@ -196,15 +192,11 @@ def _parse_surface(sub: str, rest: tuple) -> tuple:
                 i += 1
                 continue
             raise _refused_option(t)
-        if sub not in _REVISIONS:  # status and branch take no revision
-            positional_ok = False
-            i += 1
-            continue
-        if ":" in t:  # a revision may not start with - or contain :
+        if sub not in _REVISIONS or ":" in t:  # a revision may not start with - or contain :
             raise _refused_option(t)
         revisions.append(t)
         i += 1
-    return opts, revisions, paths, positional_ok
+    return opts, revisions, paths
 
 
 def _read_lines(path: str) -> list:
@@ -394,8 +386,8 @@ def main(argv):
         deadline = inv.deadline  # one deadline over every subprocess, from the row's ts
         policy = guard.load_policy()
         sub, repo, rest, repo_ok = _parse_argv(argv)
-        opts, revisions, paths, positional_ok = _parse_surface(sub, rest)  # option first
-        if not (repo_ok and positional_ok):
+        opts, revisions, paths = _parse_surface(sub, rest)  # option before usage
+        if not repo_ok:
             raise guard.Refused("usage")
         resolved = guard.check_path(repo, policy)
         gitdir, commondir = _git_dir(resolved, policy)
