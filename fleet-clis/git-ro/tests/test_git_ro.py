@@ -592,7 +592,7 @@ class TestPreflight:
         lines = r.stdout.splitlines()
         assert re.fullmatch(MARKER_RE, lines[-1]), lines[-1]
         body = r.stdout[: r.stdout.rindex("[truncated")]
-        assert len(body.encode()) <= 48_000
+        assert len(body.encode()) <= 45_000
 
     # --- env and version floor --------------------------------------------------------------
     def test_build_env_is_reduced(self, harness, monkeypatch, tmp_path):

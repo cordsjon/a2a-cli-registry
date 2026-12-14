@@ -247,12 +247,12 @@ def test_line_cap_truncation_marker(harness):
 def test_byte_cap_truncation_marker(harness):
     root, run = harness
     f = root / "wide.txt"
-    f.write_text(("y" * 999 + "\n") * 60)  # 60 000 bytes, over the 48 000-byte cap
+    f.write_text(("y" * 999 + "\n") * 60)  # 60 000 bytes, over the 45 000-byte cap
     r = run("head", "-n", "60", str(f))
     assert r.returncode == 0, r.stderr
     lines = r.stdout.splitlines()
-    assert lines[-1] == "[truncated: 12 lines / 12000 bytes omitted]"
-    assert len(lines) == 49
+    assert lines[-1] == "[truncated: 15 lines / 15000 bytes omitted]"
+    assert len(lines) == 46
 
 
 @pytest.mark.slow

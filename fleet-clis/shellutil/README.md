@@ -15,6 +15,50 @@ keys. The OS does not enforce it (no separate user, no sandbox profile): the wra
 are intended read-only, not OS-enforced. They add a guarded, logged read path; they are
 not a sandbox for the agent that calls them, and their output is untrusted text.
 
+## Exit and output contract
+
+Every call of either wrapper ends in one of these exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | ok |
+| 2 | refused: the first stderr line is `refused: <class>` |
+| 124 | timeout: the one stderr line `timeout: 10 s`, no stdout |
+| any other | the underlying tool's own exit code, passed through |
+
+One 10 s deadline, counted from the wrapper's start, covers every subprocess of a call
+and git-ro's in-process checks. It is a constant: no env var or argument changes it.
+
+The refusal classes:
+
+- `disabled`: the policy's kill switch is off (`enabled = false`).
+- `policy`: the policy file is missing, unparsable or invalid; a `cause:` line follows.
+- `usage`: a grammar fault: a missing subcommand, a missing or repeated `--repo`, or a
+  missing path operand. The wrapper's synopsis line follows.
+- `option`: a `-` token not on the subcommand's allowlist (wherever it stands), an
+  option value out of bounds, a refused find predicate, revision or pathspec, an unknown
+  subcommand, or a positional where none is accepted. A `token:` line names it.
+- `containment`: a path operand that does not resolve under a policy root.
+- `deny`: a path that matches a `deny` pattern.
+- `repo_config`: git-ro's preflight found command-running keys in the repository's
+  config; a `keys:` line names them.
+- `internal`: a wrapper-side exception; the exception's class name follows.
+
+The `option` check runs over the whole argv before any `usage` fault is reported.
+
+Output caps, which never change the exit code:
+
+- stdout: at most 2000 lines or 45 000 bytes, whichever comes first, lines kept whole
+  (a single overlong first line is cut on a UTF-8 character boundary). The overflow is
+  replaced by one last line `[truncated: <n> lines / <m> bytes omitted]`, where `<n>`
+  counts the lines not emitted in full and `<m>` the bytes not emitted.
+- stderr: the tool's own stderr is cut to its first 4000 bytes, without a marker.
+- the `keys:` line of a `repo_config` refusal: at most 1024 bytes, then ` [keys truncated]`.
+- combined: stdout plus stderr stay within 49 100 bytes. An agent tool that merges
+  both streams into one window of at least 49 100 characters therefore sees no cut but
+  the wrapper's own marker. `--self-check` warns when the gateway's configured window
+  (`tool_output.max_bytes`) is smaller.
+
 ## Policy file
 
 `policy.toml` sits beside `guard.py`. No env var or argument points at another one.

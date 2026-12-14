@@ -9,6 +9,8 @@ Every subprocess a wrapper starts goes through run_capped(argv, deadline):
   first, with one "[truncated: <n> lines / <m> bytes omitted]" marker as the last line;
   only the kept part plus one read buffer is held in memory;
 - stderr cut to its first STDERR_BYTES bytes, without a marker;
+- stdout plus stderr at most OUTPUT_BOUND bytes: the gateway's terminal tool merges
+  stderr into stdout and keeps one head/tail window, which must stay above the bound;
 - every stdout line and the captured stderr pass through sanitise() before the caps
   count them, so the caps count what is relayed.
 
@@ -31,8 +33,9 @@ from dataclasses import dataclass
 
 DEADLINE_S = 10
 MAX_LINES = 2000
-MAX_BYTES = 48_000
+MAX_BYTES = 45_000
 STDERR_BYTES = 4000
+OUTPUT_BOUND = MAX_BYTES + STDERR_BYTES + 100  # 100 bytes bound the marker line
 TIMEOUT_CODE = 124
 _READ_SIZE = 64 * 1024
 _STDERR_RAW = 16 * STDERR_BYTES  # raw stderr kept for sanitising; escapes can shrink it a lot
@@ -616,9 +619,9 @@ def self_check(extra_check=None) -> int:
         warnings.append(f"WARNING cannot read {config}")
     else:  # the gateway's terminal tool cuts longer output itself (US-CLIREG-SHELLUTIL-06)
         max_bytes = tool_output_max_bytes(config_text)
-        if max_bytes < MAX_BYTES:
+        if max_bytes < OUTPUT_BOUND:
             warnings.append(f"WARNING tool_output.max_bytes={max_bytes} is below the "
-                            f"shellutil cap {MAX_BYTES}")
+                            f"shellutil output bound {OUTPUT_BOUND}")
     if extra_check is not None:
         warnings.extend(extra_check())
     for line in warnings:

@@ -233,7 +233,7 @@ class TestExitContract:
         assert lines[-1].startswith(b"[truncated: 500 lines / ")
 
     def test_cap_single_long_line_cut_on_utf8_boundary(self):
-        # One ASCII byte, then 3-byte characters: byte 48 000 falls inside a character.
+        # One ASCII byte, then 3-byte characters: byte 45 000 falls inside a character.
         r = guard.run_capped(
             _py("import sys; sys.stdout.buffer.write(b'a' + '\\u20ac'.encode() * 33333)"), _deadline())
         body, _, marker = r.stdout.rstrip(b"\n").rpartition(b"\n")
@@ -266,6 +266,9 @@ class TestExitContract:
         assert r.returncode == 1  # head's own code for the missing operand
         assert len(body) <= guard.MAX_BYTES
         assert re.fullmatch(rb"\[truncated: \d+ lines / \d+ bytes omitted\]", marker), marker
+        assert "missing.txt" in r.stderr  # head's error line
+        # The gateway merges stderr into stdout in one window: the sum stays within the bound.
+        assert len(r.stdout.encode()) + len(r.stderr.encode()) <= guard.OUTPUT_BOUND
 
     def test_cap_head_of_single_100000_byte_line(self, harness):
         root, write_policy, run = harness
@@ -296,8 +299,8 @@ class TestExitContract:
         assert len(keys.encode()) <= 1024 + len(" [keys truncated]")
 
     @pytest.mark.parametrize("config,warning", [
-        ("tool_output:\n  max_bytes: 40000\n  max_lines: 2000\n",
-         "WARNING tool_output.max_bytes=40000 is below the shellutil cap 48000"),
+        ("tool_output:\n  max_bytes: 49000\n  max_lines: 2000\n",
+         "WARNING tool_output.max_bytes=49000 is below the shellutil output bound 49100"),
         ("tool_output:\n  max_lines: 2000\n", None),
     ])
     def test_cap_self_check_max_bytes(self, self_check_env, tmp_path, config, warning):
