@@ -216,7 +216,41 @@ def run_capped(argv: list[str], deadline: float, env: dict | None = None,
 
 def _timeout(proc: subprocess.Popen) -> Result:
     _kill_group(proc)
+    return _timeout_result()
+
+
+def _timeout_result() -> Result:
     return Result(TIMEOUT_CODE, b"", f"timeout: {DEADLINE_S} s\n".encode(), timed_out=True)
+
+
+class DeadlineExceeded(Exception):
+    """The call's deadline passed outside the relayed subprocess: in git-ro's in-process
+    walk, or in a preflight subprocess whose output is never relayed. The wrapper ends the
+    call exactly as on a relayed timeout (timed_out() below), not as a refusal: a refusal
+    would blame the repository when only the time ran out."""
+
+
+# --- test fault hooks (US-CLIREG-SHELLUTIL-06) -------------------------------------------------
+#
+# The tests run the wrappers as subprocesses, so a monkeypatch cannot reach them; this one env
+# var, read here only, is the hook. `raise`: a RuntimeError at the end of the policy load,
+# before any subprocess. `walk_sleep`: 1 s between object-store walk entries. Any other value
+# is ignored, so a value the gateway agent plants can only slow or refuse its own call, and
+# never past the deadline.
+
+FAULT_ENV = "SHELLUTIL_TEST_FAULT"
+
+
+def _fault() -> str:
+    return os.environ.get(FAULT_ENV, "")
+
+
+def walk_tick(deadline: float) -> None:
+    """Called by git-ro's object-store walk between directory entries."""
+    if _fault() == "walk_sleep":
+        time.sleep(1)
+    if time.monotonic() >= deadline:
+        raise DeadlineExceeded()
 
 
 # --- policy: roots, deny list, kill switch (US-CLIREG-SHELLUTIL-05 AC-01) ---------------------
@@ -277,6 +311,8 @@ def load_policy(path: str = POLICY_PATH) -> Policy:
     roots = [r for r in roots if os.path.isdir(r)]
     if not roots:
         raise Refused("policy", "no_root")
+    if _fault() == "raise":
+        raise RuntimeError(FAULT_ENV)
     return Policy(roots=roots, deny=list(data["deny"]))
 
 
@@ -482,6 +518,12 @@ def finish(inv: Invocation, result: Result, stdout: bytes) -> int:
     return result.code
 
 
+def timed_out(inv: Invocation) -> int:
+    """End a call whose deadline passed outside the relayed subprocess (DeadlineExceeded):
+    the same row, stderr line and exit 124 as a relayed timeout."""
+    return finish(inv, _timeout_result(), b"")
+
+
 def internal(exc: Exception, inv: Invocation | None) -> int:
     """The one broad handler of the exit contract: a wrapper-side failure must never
     surface as the tool's own exit 1. Logs an `internal` row (detail = class name),
@@ -514,6 +556,38 @@ def _read_text(path: str) -> str | None:
         return None
 
 
+GATEWAY_MAX_BYTES_DEFAULT = 50_000  # the gateway's default when the key is absent or invalid
+
+
+def tool_output_max_bytes(text: str) -> int:
+    """`max_bytes` of the top-level `tool_output:` block, by a line scan (no YAML parser).
+    Only the block's direct children count. An absent or non-positive-integer value is the
+    gateway's default, as the gateway itself reads it."""
+    in_block, child_indent = False, None
+    for line in text.splitlines():
+        body = line.split("#", 1)[0].rstrip()
+        if not body.strip():
+            continue
+        indent = len(body) - len(body.lstrip())
+        if indent == 0:
+            in_block, child_indent = body == "tool_output:", None
+            continue
+        if not in_block:
+            continue
+        if child_indent is None:
+            child_indent = indent
+        if indent != child_indent:
+            continue
+        key, sep, value = body.strip().partition(":")
+        if sep and key == "max_bytes":
+            try:
+                parsed = int(value.strip().strip("'\""))
+            except ValueError:
+                return GATEWAY_MAX_BYTES_DEFAULT
+            return parsed if parsed > 0 else GATEWAY_MAX_BYTES_DEFAULT
+    return GATEWAY_MAX_BYTES_DEFAULT
+
+
 def self_check(extra_check=None) -> int:
     """Print one WARNING line per problem, then `self-check: ok` (exit 0) or
     `self-check: <n> warning(s)` (exit 1). Prints no file content.
@@ -537,8 +611,14 @@ def self_check(extra_check=None) -> int:
           or sum("re.compile(" in ln and "EXIT" in ln for ln in text.splitlines()) != 2):
         warnings.append(ADAPTER_WARNING)
     config = os.path.expanduser(os.environ.get("SHELLUTIL_HERMES_CONFIG") or HERMES_CONFIG_PATH)
-    if _read_text(config) is None:  # the max_bytes scan of this file is US-CLIREG-SHELLUTIL-06's
+    config_text = _read_text(config)
+    if config_text is None:
         warnings.append(f"WARNING cannot read {config}")
+    else:  # the gateway's terminal tool cuts longer output itself (US-CLIREG-SHELLUTIL-06)
+        max_bytes = tool_output_max_bytes(config_text)
+        if max_bytes < MAX_BYTES:
+            warnings.append(f"WARNING tool_output.max_bytes={max_bytes} is below the "
+                            f"shellutil cap {MAX_BYTES}")
     if extra_check is not None:
         warnings.extend(extra_check())
     for line in warnings:

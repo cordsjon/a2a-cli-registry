@@ -30,6 +30,8 @@ import guard  # noqa: E402
 SYNOPSIS = "usage: git-ro.py <status|log|diff|show|branch> --repo <path> [options] [revision ...] [-- <path> ...]"
 _MAX_ALTERNATES = 5
 _TOKEN_BYTES = 200
+_KEYS_LINE_BYTES = 1024
+_KEYS_TRUNCATED = " [keys truncated]"
 
 # --- allowlists (AC-01) ------------------------------------------------------------------
 
@@ -127,31 +129,39 @@ def _refused_option(token: str, detail: str | None = None) -> guard.Refused:
 
 
 def _parse_argv(argv: list) -> tuple:
-    """subcommand, the --repo value (exactly once), and the other tokens in order."""
-    if not argv or argv[0].startswith("-"):
+    """subcommand, the --repo value, the other tokens in order, and whether --repo came
+    exactly once with a value. That shape fault is `usage`, raised by main only after the
+    option check has walked the whole argv (US-CLIREG-SHELLUTIL-06 AC-02)."""
+    if not argv:
         raise guard.Refused("usage")
-    sub, rest, repo = argv[0], [], None
+    if argv[0].startswith("-"):  # before the subcommand no allowlist applies (-C <dir> ...)
+        raise _refused_option(argv[0])
+    sub, rest, repo, repo_ok = argv[0], [], None, True
     i = 1
     while i < len(argv):
         if argv[i] == "--repo":
             if repo is not None or i + 1 >= len(argv):
-                raise guard.Refused("usage")
-            repo = argv[i + 1]
+                repo_ok = False
+            else:
+                repo = argv[i + 1]
             i += 2
         else:
             rest.append(argv[i])
             i += 1
-    if repo is None:
-        raise guard.Refused("usage")
-    return sub, repo, tuple(rest)
+    return sub, repo, tuple(rest), repo_ok and repo is not None
 
 
 def _parse_surface(sub: str, rest: tuple) -> tuple:
     """The AC-01 allowlist walk: options, revisions and the -- paths, all judged in-process
-    before any subprocess. Any token outside the subcommand's allowlist refuses `option`."""
-    if sub not in _FLAGS:
-        raise _refused_option(sub)
-    opts, revisions, paths = [], [], []
+    before any subprocess. Any `-` token outside the subcommand's allowlist refuses
+    `option`. The fourth value is False when a positional stands where the subcommand
+    takes none, a `usage` fault main raises after the walk."""
+    if sub not in _FLAGS:  # unknown subcommand: no allowlist, so any - token is `option`
+        for t in rest:
+            if t.startswith("-"):
+                raise _refused_option(t)
+        raise guard.Refused("usage")
+    opts, revisions, paths, positional_ok = [], [], [], True
     toks, seen_dd, i = list(rest), False, 0
     while i < len(toks):
         t = toks[i]
@@ -186,11 +196,15 @@ def _parse_surface(sub: str, rest: tuple) -> tuple:
                 i += 1
                 continue
             raise _refused_option(t)
-        if sub not in _REVISIONS or ":" in t:  # a revision may not start with - or contain :
+        if sub not in _REVISIONS:  # status and branch take no revision
+            positional_ok = False
+            i += 1
+            continue
+        if ":" in t:  # a revision may not start with - or contain :
             raise _refused_option(t)
         revisions.append(t)
         i += 1
-    return opts, revisions, paths
+    return opts, revisions, paths, positional_ok
 
 
 def _read_lines(path: str) -> list:
@@ -229,10 +243,12 @@ def _git_dir(resolved: str, policy: guard.Policy) -> tuple:
     return gitdir, commondir
 
 
-def _check_object_stores(commondir: str, policy: guard.Policy) -> None:
+def _check_object_stores(commondir: str, policy: guard.Policy, deadline: float) -> None:
     """The repo's own store and the alternates chain, each contained, then a symlink-free
     lstat walk over every store. The chain counts alternate stores only; more than
-    _MAX_ALTERNATES, or a line in git's quoted form, fails closed."""
+    _MAX_ALTERNATES, or a line in git's quoted form, fails closed. The walk checks the
+    call's deadline between entries (guard.walk_tick), so a pathological store ends the
+    call as a timeout."""
     objects = os.path.join(commondir, "objects")
     if os.path.islink(objects):
         raise guard.Refused("containment")
@@ -262,6 +278,7 @@ def _check_object_stores(commondir: str, policy: guard.Policy) -> None:
     for store in stores:
         for dirpath, dirnames, filenames in os.walk(store):
             for name in dirnames + filenames:
+                guard.walk_tick(deadline)
                 if os.path.islink(os.path.join(dirpath, name)):
                     raise guard.Refused("containment")
 
@@ -276,6 +293,8 @@ def _config_preflight(git: list, gitdir: str, policy: guard.Policy,
     closed."""
     r = guard.run_capped([*git, "config", "--includes", "--show-scope", "--null", "--list"],
                          deadline, env=env, raw=True)
+    if r.timed_out:  # out of time, not an unreadable config (US-CLIREG-SHELLUTIL-06, Q3360)
+        raise guard.DeadlineExceeded()
     if r.code != 0:
         extra = ["keys: <unreadable>"]
         err = guard.sanitise(r.stderr).strip()
@@ -302,7 +321,18 @@ def _config_preflight(git: list, gitdir: str, policy: guard.Policy,
             matched.append(kstr)
     if matched:
         names = ", ".join(matched)
-        raise guard.Refused("repo_config", extra=[f"keys: {names}"], detail=names)
+        raise guard.Refused("repo_config", extra=[_keys_line(names)], detail=names)
+
+
+def _keys_line(names: str) -> str:
+    """The `keys:` stderr line. Key names come from the repository's own config (a
+    subsection may hold any byte but NUL and newline), so the line is sanitised, and cut to
+    _KEYS_LINE_BYTES at a UTF-8 character boundary with a suffix when longer: the bound the
+    log row puts on `detail` (US-CLIREG-SHELLUTIL-06 AC-03)."""
+    clean = guard.sanitise(f"keys: {names}".encode("utf-8", "replace")).encode("utf-8")
+    if len(clean) <= _KEYS_LINE_BYTES:
+        return clean.decode("utf-8")
+    return guard._cut_sanitised(clean, _KEYS_LINE_BYTES).decode("utf-8") + _KEYS_TRUNCATED
 
 
 def _endpoints(revision: str) -> list:
@@ -331,6 +361,8 @@ def _type_preflight(git: list, revisions: list, deadline: float, env: dict) -> N
 
 def _cat_file_type(git: list, revision: str, deadline: float, env: dict) -> str:
     r = guard.run_capped([*git, "cat-file", "-t", revision], deadline, env=env)
+    if r.timed_out:  # out of time, not an unreadable revision (Q3360)
+        raise guard.DeadlineExceeded()
     if r.code != 0:
         return "unreadable"
     return r.stdout.decode("utf-8", "replace").strip()
@@ -361,11 +393,13 @@ def main(argv):
         inv = guard.Invocation("git-ro", argv, _FLAGS)
         deadline = inv.deadline  # one deadline over every subprocess, from the row's ts
         policy = guard.load_policy()
-        sub, repo, rest = _parse_argv(argv)
-        opts, revisions, paths = _parse_surface(sub, rest)
+        sub, repo, rest, repo_ok = _parse_argv(argv)
+        opts, revisions, paths, positional_ok = _parse_surface(sub, rest)  # option first
+        if not (repo_ok and positional_ok):
+            raise guard.Refused("usage")
         resolved = guard.check_path(repo, policy)
         gitdir, commondir = _git_dir(resolved, policy)
-        _check_object_stores(commondir, policy)
+        _check_object_stores(commondir, policy, deadline)
         for p in paths:
             guard.check_path(p, policy)
         env = build_env(resolved)
@@ -381,6 +415,8 @@ def main(argv):
         return guard.finish(inv, r, r.stdout)  # the log row, then stdout, then stderr
     except guard.Refused as exc:
         return guard.refuse(exc, SYNOPSIS, inv)
+    except guard.DeadlineExceeded:  # the walk or a preflight ran out of time: exit 124
+        return guard.timed_out(inv)
     except Exception as exc:  # the one broad handler of the exit contract: a wrapper-side
         # failure must never surface as the tool's own exit 1 (a traceback's exit code)
         return guard.internal(exc, inv)

@@ -111,7 +111,8 @@ class TestRows:
 
     def test_row_one_per_call_including_refusals(self, harness):
         root, _, _, run, rows = harness
-        calls = [("ls", str(root)), (), ("frob", "x"), ("ls", str(root / ".env")), ("ls", "/etc")]
+        # Unknown subcommand with a - token: `option` (06 AC-02: the option check runs first).
+        calls = [("ls", str(root)), (), ("frob", "-x"), ("ls", str(root / ".env")), ("ls", "/etc")]
         for args in calls:
             run("fs-read", *args)
         got = [(r["subcommand"], r["outcome"], r["reason_class"], r["exit"]) for r in rows()]

@@ -2,12 +2,17 @@
 (US-CLIREG-SHELLUTIL-05 AC-01), sanitising and self-check (US-CLIREG-SHELLUTIL-05 AC-02).
 
 Runs by explicit path, as fleet-clis/md2pdf/tests do; pyproject testpaths do not
-collect it. The wrapper-level cases (one call per reason class, the FIFO timeout,
-walk_sleep, the --self-check max_bytes WARNING) arrive with US-CLIREG-SHELLUTIL-06.
+collect it. TestExitContract test names carry their -06 AC's prefix, so each AC's
+verify selects its own: test_deadline_ (AC-01), test_exit_ (AC-02), test_cap_
+(AC-03), test_iso_ (AC-04).
 """
 from __future__ import annotations
 
+import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import time
 import tracemalloc
@@ -17,6 +22,50 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import guard  # noqa: E402
+
+FLEET = Path(__file__).resolve().parents[2]
+SYS_PY = "/usr/bin/python3"
+GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+FS_READ_SYNOPSIS = "usage: fs-read.py <ls|find|head|tail|wc> [options] <path> ..."
+TIMEOUT_LINE = f"timeout: {guard.DEADLINE_S} s\n"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state(tmp_path, monkeypatch):
+    """No test writes the live invocation log: the state dir is tmp_path's, checked
+    before the test runs."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    assert Path(guard.log_path()).is_relative_to(tmp_path)
+
+
+def _rows(tmp_path: Path) -> list[dict]:
+    log = tmp_path / "state" / "shellutil" / "invocations.jsonl"
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def _git(*args, cwd=None):
+    r = subprocess.run(["git", *GIT_ID, *args], cwd=cwd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r
+
+
+def _make_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    _git("init", "-q", str(path))
+    (path / "f.txt").write_text("f\n")
+    _git("add", "f.txt", cwd=path)
+    _git("commit", "-qm", "c", "--", "f.txt", cwd=path)
+    return path
+
+
+def _git_on_path(tmp_path: Path, body: str) -> dict:
+    """An env whose PATH starts with a stand-in `git` (a /bin/sh script)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    shim = bindir / "git"
+    shim.write_text("#!/bin/sh\n" + body + "\n")
+    shim.chmod(0o755)
+    return dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
 
 def _py(code: str) -> list[str]:
@@ -42,11 +91,130 @@ def _split_marker(stdout: bytes) -> tuple[bytes, bytes]:
 
 
 class TestExitContract:
-    def test_output_within_caps_passes_through_with_exit_code(self):
+    # --- AC-01: the deadline ------------------------------------------------------------
+    @pytest.mark.slow
+    def test_deadline_fifo_head_times_out_with_row(self, harness, tmp_path):
+        root, write_policy, run = harness
+        write_policy()
+        fifo = root / "p"
+        os.mkfifo(fifo)  # no writer: head blocks in open()
+        r = run("head", "-n", "1", str(fifo))
+        assert (r.returncode, r.stdout, r.stderr) == (124, "", TIMEOUT_LINE)
+        row = _rows(tmp_path)[-1]
+        assert (row["outcome"], row["exit"], row["reason_class"]) == ("timeout", 124, None)
+
+    @pytest.mark.slow
+    def test_deadline_timeout_kills_child_and_grandchild(self, tmp_path):
+        pids = tmp_path / "pids"
+        code = ("import os, subprocess, sys, time\n"
+                "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{g.pid}}')\n"
+                "print('partial', flush=True)\n"
+                "time.sleep(60)")
+        t0 = time.monotonic()
+        r = guard.run_capped(_py(code), _deadline())
+        assert time.monotonic() - t0 < guard.DEADLINE_S + 2
+        assert (r.code, r.stdout, r.stderr) == (124, b"", TIMEOUT_LINE.encode())
+        child, grandchild = map(int, pids.read_text().split())
+        time.sleep(0.2)
+        assert not _alive(child) and not _alive(grandchild)
+
+    def test_deadline_child_stdin_is_eof(self):
+        r = guard.run_capped(_py("import sys; print(repr(sys.stdin.read()))"), _deadline())
+        assert r.stdout == b"''\n"
+
+    @pytest.mark.slow
+    def test_deadline_walk_sleep_times_out_before_any_git(self, harness, tmp_path):
+        root, write_policy, run = harness
+        write_policy()
+        repo = _make_repo(root / "r")
+        for i in range(12):  # more than 10 store entries: 12+ s of walk_sleep
+            (repo / ".git" / "objects" / f"zz{i:02d}").mkdir()
+        record = tmp_path / "git-calls"
+        env = _git_on_path(tmp_path, f'echo "$@" >> "{record}"\nexec "{shutil.which("git")}" "$@"')
+        env["SHELLUTIL_TEST_FAULT"] = "walk_sleep"
+        r = run("status", "--repo", str(repo), wrapper="git-ro", env=env)
+        assert (r.returncode, r.stdout, r.stderr) == (124, "", TIMEOUT_LINE)
+        assert _rows(tmp_path)[-1]["outcome"] == "timeout"
+        assert not record.exists()
+
+    @pytest.mark.slow
+    def test_deadline_preflight_timeout_is_a_timeout(self, harness, tmp_path):
+        root, write_policy, run = harness
+        write_policy()
+        repo = _make_repo(root / "r")
+        env = _git_on_path(tmp_path, "exec sleep 60")
+        r = run("status", "--repo", str(repo), wrapper="git-ro", env=env)
+        assert (r.returncode, r.stdout, r.stderr) == (124, "", TIMEOUT_LINE)
+        row = _rows(tmp_path)[-1]
+        assert (row["outcome"], row["exit"], row["reason_class"]) == ("timeout", 124, None)
+
+    # --- AC-02: exit codes and reason classes -------------------------------------------
+    @pytest.mark.parametrize("reason", ["disabled", "policy", "usage", "option", "containment",
+                                        "deny", "repo_config", "internal"])
+    def test_exit_each_reason_class(self, harness, tmp_path, reason):
+        root, write_policy, run = harness
+        write_policy()
+        wrapper, args, env = "fs-read", ("ls", str(root)), None
+        if reason == "disabled":
+            write_policy(enabled="false")
+        elif reason == "policy":
+            write_policy("enabled = true\ndeny = []\n")  # no roots
+        elif reason == "usage":
+            args = ()
+        elif reason == "option":
+            repo = _make_repo(root / "r")
+            wrapper, args = "git-ro", ("-C", str(repo), "status", "--repo", str(repo))
+        elif reason == "containment":
+            args = ("ls", str(tmp_path))
+        elif reason == "deny":
+            args = ("ls", str(root / "x.env"))
+        elif reason == "repo_config":
+            repo = _make_repo(root / "r")
+            _git("config", "filter.x.clean", "cat", cwd=repo)
+            wrapper, args = "git-ro", ("status", "--repo", str(repo))
+        elif reason == "internal":
+            env = dict(os.environ, SHELLUTIL_TEST_FAULT="raise")
+        r = run(*args, wrapper=wrapper, env=env)
+        _refused(r, reason)
+        if reason == "usage":
+            assert r.stderr.splitlines()[1] == FS_READ_SYNOPSIS
+        if reason == "internal":
+            assert r.stderr.splitlines()[1] == "RuntimeError"
+
+    @pytest.mark.parametrize("wrapper,args", [
+        ("fs-read", ("head", "-z")),                    # unknown option, no path operand
+        ("git-ro", ("status", "-z")),                   # unknown option, no --repo
+        ("git-ro", ("frob", "-x", "--repo", "{root}")),  # unknown subcommand, a - token
+    ])
+    def test_exit_option_check_runs_before_usage(self, harness, wrapper, args):
+        root, write_policy, run = harness
+        write_policy()
+        _refused(run(*(a.format(root=root) for a in args), wrapper=wrapper), "option")
+
+    @pytest.mark.parametrize("args", [("frob", "--repo", "{root}"),
+                                      ("status", "HEAD", "--repo", "{root}")])
+    def test_exit_shape_faults_are_usage(self, harness, args):
+        root, write_policy, run = harness
+        write_policy()
+        _refused(run(*(a.format(root=root) for a in args), wrapper="git-ro"), "usage")
+
+    def test_exit_missing_file_passes_heads_own_code(self, harness):
+        root, write_policy, run = harness
+        write_policy()
+        missing = root / "missing.txt"
+        own = subprocess.run(["head", "-n", "1", str(missing)], capture_output=True)
+        r = run("head", "-n", "1", str(missing))
+        assert own.returncode not in (0, 2, 124)
+        assert r.returncode == own.returncode
+        assert "missing.txt" in r.stderr and not r.stderr.startswith("refused:")
+
+    # --- AC-03: output caps and their downstream coupling -------------------------------
+    def test_cap_within_caps_passes_through_with_exit_code(self):
         r = guard.run_capped(_py("import sys; print('a'); print('b'); sys.exit(3)"), _deadline())
         assert (r.code, r.stdout, r.truncated) == (3, b"a\nb\n", False)
 
-    def test_byte_cap_cuts_whole_lines_and_keeps_exit_code(self):
+    def test_cap_byte_cap_cuts_whole_lines_and_keeps_exit_code(self):
         # 60 000 bytes in 600 lines: under the line cap, over the byte cap.
         r = guard.run_capped(
             _py("import sys\nfor _ in range(600): sys.stdout.write('x' * 99 + '\\n')\nsys.exit(1)"),
@@ -57,13 +225,13 @@ class TestExitContract:
         kept = body.count(b"\n")
         assert marker == f"[truncated: {600 - kept} lines / {60_000 - len(body)} bytes omitted]".encode()
 
-    def test_line_cap(self):
+    def test_cap_line_cap(self):
         r = guard.run_capped(_py("for i in range(2500): print(i)"), _deadline())
         lines = r.stdout.splitlines()
         assert len(lines) == guard.MAX_LINES + 1
         assert lines[-1].startswith(b"[truncated: 500 lines / ")
 
-    def test_single_long_line_cut_on_utf8_boundary(self):
+    def test_cap_single_long_line_cut_on_utf8_boundary(self):
         # One ASCII byte, then 3-byte characters: byte 48 000 falls inside a character.
         r = guard.run_capped(
             _py("import sys; sys.stdout.buffer.write(b'a' + '\\u20ac'.encode() * 33333)"), _deadline())
@@ -72,15 +240,11 @@ class TestExitContract:
         body.decode("utf-8")  # raises if the cut split a character
         assert marker == f"[truncated: 1 lines / {100_000 - len(body)} bytes omitted]".encode()
 
-    def test_stderr_cut_to_4000_bytes_without_marker(self):
+    def test_cap_stderr_cut_to_4000_bytes_without_marker(self):
         r = guard.run_capped(_py("import sys; sys.stderr.write('e' * 9000)"), _deadline())
         assert r.stderr == b"e" * guard.STDERR_BYTES
 
-    def test_child_stdin_is_eof(self):
-        r = guard.run_capped(_py("import sys; print(repr(sys.stdin.read()))"), _deadline())
-        assert r.stdout == b"''\n"
-
-    def test_300mb_without_newline_stays_under_16mb(self):
+    def test_cap_300mb_without_newline_stays_under_16mb(self):
         code = "import sys\nb = b'x' * (1 << 20)\nfor _ in range(300): sys.stdout.buffer.write(b)"
         tracemalloc.start()
         try:
@@ -91,30 +255,78 @@ class TestExitContract:
         assert r.code == 0 and r.truncated
         assert peak < 16 * (1 << 20)
 
-    @pytest.mark.slow
-    def test_timeout_kills_child_and_grandchild(self, tmp_path):
-        pids = tmp_path / "pids"
-        code = ("import os, subprocess, sys, time\n"
-                "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-                f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{g.pid}}')\n"
-                "print('partial', flush=True)\n"
-                "time.sleep(60)")
-        t0 = time.monotonic()
-        r = guard.run_capped(_py(code), _deadline())
-        assert time.monotonic() - t0 < guard.DEADLINE_S + 2
-        assert (r.code, r.stdout, r.stderr) == (124, b"", b"timeout: 10 s\n")
-        child, grandchild = map(int, pids.read_text().split())
-        time.sleep(0.2)
-        assert not _alive(child) and not _alive(grandchild)
+    def test_cap_fs_read_60000_bytes_keeps_heads_code(self, harness):
+        root, write_policy, run = harness
+        write_policy()
+        big = root / "big.txt"
+        big.write_text(("x" * 99 + "\n") * 600)  # 60 000 bytes in 600 lines
+        r = run("head", "-n", "2000", str(big), str(root / "missing.txt"))
+        body, marker = _split_marker(r.stdout.encode())
+        assert r.returncode == 1  # head's own code for the missing operand
+        assert len(body) <= guard.MAX_BYTES
+        assert re.fullmatch(rb"\[truncated: \d+ lines / \d+ bytes omitted\]", marker), marker
+
+    def test_cap_head_of_single_100000_byte_line(self, harness):
+        root, write_policy, run = harness
+        write_policy()
+        line = root / "line.txt"
+        line.write_bytes(b"a" + "€".encode() * 33333)  # 100 000 bytes, no newline
+        script = root.parent / "fs-read" / "fs-read.py"  # bytes: the harness runner decodes
+        r = subprocess.run([sys.executable, str(script), "head", "-n", "1", str(line)],
+                           capture_output=True, timeout=30)
+        body, marker = _split_marker(r.stdout)
+        assert r.returncode == 0
+        assert 0 < len(body.rstrip(b"\n")) <= guard.MAX_BYTES
+        body.decode("utf-8")  # raises if the cut split a character
+        assert re.fullmatch(rb"\[truncated: 1 lines / \d+ bytes omitted\]", marker), marker
+
+    def test_cap_keys_line_is_bounded(self, harness):
+        root, write_policy, run = harness
+        write_policy()
+        repo = _make_repo(root / "r")
+        with open(repo / ".git" / "config", "a") as fh:
+            for i in range(200):
+                fh.write(f'[filter "k{i:03d}"]\n\tclean = cat\n')
+        r = run("status", "--repo", str(repo), wrapper="git-ro")
+        _refused(r, "repo_config")
+        keys = r.stderr.splitlines()[1]
+        assert keys.startswith("keys: filter.k000.clean, ")
+        assert keys.endswith(" [keys truncated]")
+        assert len(keys.encode()) <= 1024 + len(" [keys truncated]")
+
+    @pytest.mark.parametrize("config,warning", [
+        ("tool_output:\n  max_bytes: 40000\n  max_lines: 2000\n",
+         "WARNING tool_output.max_bytes=40000 is below the shellutil cap 48000"),
+        ("tool_output:\n  max_lines: 2000\n", None),
+    ])
+    def test_cap_self_check_max_bytes(self, self_check_env, tmp_path, config, warning):
+        write_adapter, run = self_check_env
+        write_adapter(ADAPTER_PATTERNS)
+        (tmp_path / "config.yaml").write_text(config)
+        r = run("--self-check")
+        if warning:
+            assert r.stdout.splitlines() == [warning, "self-check: 1 warning(s)"]
+            assert r.returncode == 1
+        else:
+            assert (r.stdout, r.returncode) == ("self-check: ok\n", 0)
+
+    def test_cap_self_check_live_config_ok(self, self_check_env, monkeypatch):
+        if not LIVE_CONFIG.is_file():
+            pytest.skip("~/.hermes/config.yaml absent")
+        write_adapter, run = self_check_env
+        write_adapter(ADAPTER_PATTERNS)
+        monkeypatch.delenv("SHELLUTIL_HERMES_CONFIG")
+        r = run("--self-check")
+        assert (r.stdout, r.returncode) == ("self-check: ok\n", 0)
+
+    # --- AC-04: test isolation --------------------------------------------------------
+    def test_iso_log_path_under_tmp_path(self, tmp_path):
+        assert os.environ["XDG_STATE_HOME"] == str(tmp_path / "state")
+        assert Path(guard.log_path()).is_relative_to(tmp_path)
+        assert Path(guard.log_path()) != Path("~/.local/state/shellutil/invocations.jsonl").expanduser()
 
 
 # --- policy (US-CLIREG-SHELLUTIL-05 AC-01) ----------------------------------------------------
-
-import shutil  # noqa: E402
-import subprocess  # noqa: E402
-
-FLEET = Path(__file__).resolve().parents[2]
-SYS_PY = "/usr/bin/python3"
 
 
 @pytest.fixture

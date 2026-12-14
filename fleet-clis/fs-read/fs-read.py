@@ -124,8 +124,12 @@ def main(argv):
         inv = guard.Invocation("fs-read", argv, {"find", *_FLAGS})
         deadline = inv.deadline  # counts from the row's ts instant
         policy = guard.load_policy()
-        if not argv or argv[0].startswith("-"):
+        if not argv:
             raise guard.Refused("usage")
+        # The option check runs before any usage fault (US-CLIREG-SHELLUTIL-06 AC-02): with
+        # no subcommand yet, or an unknown one, there is no allowlist, so a - token is `option`.
+        if argv[0].startswith("-"):
+            raise _refused_option(argv[0])
         sub, toks = argv[0], list(argv[1:])
         if sub == "find":
             start, expr = _parse_find(toks)
@@ -134,7 +138,10 @@ def main(argv):
             opts, paths = _parse_simple(sub, toks)
             call = [sub, *opts, *(guard.check_path(p, policy) for p in paths)]
         else:
-            raise _refused_option(sub)
+            for t in toks:
+                if t.startswith("-"):
+                    raise _refused_option(t)
+            raise guard.Refused("usage")
         r = guard.run_capped(call, deadline)
         out = _filter_find(r.stdout, r.truncated, policy) if sub == "find" else r.stdout
         return guard.finish(inv, r, out)  # the log row, then stdout, then stderr
