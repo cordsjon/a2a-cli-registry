@@ -334,6 +334,8 @@ def refuse(exc: Refused, synopsis: str | None = None, inv: Invocation | None = N
 
 LOG_LINE_MAX = 4096
 ARGV_TRUNCATED = "[argv truncated]"
+DETAIL_MAX = 1024  # bytes of the JSON-encoded detail value
+DETAIL_TRUNCATED = " [detail truncated]"
 
 
 class LogAppendError(Exception):
@@ -361,10 +363,27 @@ def _fits(row: dict, argv: list) -> bool:
     return len(_encode(dict(row, argv=argv))) < LOG_LINE_MAX
 
 
+def _cap_detail(detail: str | None) -> str | None:
+    """A detail over DETAIL_MAX bytes (a repo_config key list can be long) is cut to its
+    longest prefix that fits with DETAIL_TRUNCATED. With it capped, every field but argv
+    is bounded, so cutting argv can always hold LOG_LINE_MAX."""
+    if detail is None or len(json.dumps(detail)) <= DETAIL_MAX:
+        return detail
+    lo, hi = 0, len(detail)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps(detail[:mid] + DETAIL_TRUNCATED)) <= DETAIL_MAX:
+            lo = mid
+        else:
+            hi = mid - 1
+    return detail[:lo] + DETAIL_TRUNCATED
+
+
 def encode_row(row: dict) -> bytes:
-    """The row as one line under LOG_LINE_MAX bytes. Only argv is cut: tokens are dropped
-    from the end, the first token that does not fit is cut to what fits, and the literal
-    ARGV_TRUNCATED element ends the list."""
+    """The row as one line under LOG_LINE_MAX bytes. `detail` is capped first; then only
+    argv is cut: tokens are dropped from the end, the first token that does not fit is cut
+    to what fits, and the literal ARGV_TRUNCATED element ends the list."""
+    row = dict(row, detail=_cap_detail(row["detail"]))
     argv = list(row["argv"])
     if _fits(row, argv):
         return _encode(row)

@@ -63,7 +63,7 @@ concurrent rows from both wrappers whole. The log is not rotated.
 | `exit` | integer | the tool's own code on `ok`, 2 on `refused`, 124 on `timeout` |
 | `detail` | string or null | `policy`: the cause; `repo_config`: the matched key names, or `unreadable`; `option` from git-ro's revision type check: `type:<type>`; `internal`: the exception class name; else null |
 
-`argv` is the only field ever cut. When a row would reach 4096 bytes, tokens are
+`detail` is capped at 1024 bytes first, ending in ` [detail truncated]` when cut. After that `argv` is the only field cut. When a row would reach 4096 bytes, tokens are
 dropped from the end, the first token that does not fit is cut to what fits, and the
 list ends with the literal element `[argv truncated]`.
 
@@ -78,11 +78,15 @@ a secret, a path outside the roots, a repo set up to run commands, or a raw blob
 List exactly those rows with:
 
 ```bash
-jq -c 'select(.outcome=="refused" and (.reason_class=="deny" or .reason_class=="containment" or .reason_class=="repo_config" or (.reason_class=="option" and .detail=="type:blob")))' "${XDG_STATE_HOME:-$HOME/.local/state}/shellutil/invocations.jsonl"
+jq -cR 'fromjson? | select(.outcome=="refused" and (.reason_class=="deny" or .reason_class=="containment" or .reason_class=="repo_config" or (.reason_class=="option" and .detail=="type:blob")))' "${XDG_STATE_HOME:-$HOME/.local/state}/shellutil/invocations.jsonl"
 ```
 
 Prerequisite: `jq`. Recent macOS ships it as `/usr/bin/jq`; otherwise
 `brew install jq` (or your package manager's `jq`).
+
+The `fromjson?` form skips a damaged line and keeps listing the rows after it; plain `jq` would stop at the first bad line.
+
+Integrity limits: the log is not tamper-proof. The agent can write to it with its own tools, and an agent call that sets `XDG_STATE_HOME` writes its row where this query does not look. Treat an empty result as no evidence, not as proof of no attempt.
 
 When to run it: after every live run of the agent through the wrappers, and whenever
 the agent answers about a path or repository the request did not name. There is no

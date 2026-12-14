@@ -25,7 +25,7 @@ README = FLEET / "shellutil" / "README.md"
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 TS_RE = re.compile(r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\Z")
 FIELDS = ("ts", "wrapper", "subcommand", "argv", "outcome", "reason_class", "exit", "detail")
-DETECT = ("jq -c 'select(.outcome==\"refused\" and (.reason_class==\"deny\" or "
+DETECT = ("jq -cR 'fromjson? | select(.outcome==\"refused\" and (.reason_class==\"deny\" or "
           ".reason_class==\"containment\" or .reason_class==\"repo_config\" or "
           "(.reason_class==\"option\" and .detail==\"type:blob\")))' "
           "\"${XDG_STATE_HOME:-$HOME/.local/state}/shellutil/invocations.jsonl\"")
@@ -102,7 +102,8 @@ class TestRows:
         policy.write_text("enabled = [\n")
         r = run("fs-read", "ls", str(root))
         assert r.returncode == 2 and r.stderr.startswith("refused: policy\ncause: parse")
-        assert [(x["reason_class"], x["detail"]) for x in rows()] == [("policy", "parse")]
+        assert [(x["subcommand"], x["reason_class"], x["detail"]) for x in rows()] == [
+            ("ls", "policy", "parse")]  # subcommand is argv[0] wherever the call ended
 
     def test_git_ro_rows_ok_repo_config_and_blob(self, harness):
         root, _, _, run, rows = harness
@@ -117,11 +118,41 @@ class TestRows:
         assert run("git-ro", "show", blob, "--repo", str(repo)).returncode == 2
         _git("config", "core.pager", "cat", cwd=repo)
         assert run("git-ro", "status", "--repo", str(repo)).returncode == 2
+        bad = root / "bad"
+        bad.mkdir()
+        _git("init", "-q", str(bad))
+        (bad / ".git" / "config").write_text("[core\nnot a config\n")
+        assert run("git-ro", "status", "--repo", str(bad)).returncode == 2
         got = [(r["wrapper"], r["subcommand"], r["outcome"], r["reason_class"], r["exit"],
                 r["detail"]) for r in rows()]
         assert got == [("git-ro", "log", "ok", None, 0, None),
                        ("git-ro", "show", "refused", "option", 2, "type:blob"),
-                       ("git-ro", "status", "refused", "repo_config", 2, "core.pager")]
+                       ("git-ro", "status", "refused", "repo_config", 2, "core.pager"),
+                       ("git-ro", "status", "refused", "repo_config", 2, "unreadable")]
+        if shutil.which("jq") is None:
+            pytest.skip("jq not installed")
+        run("fs-read", "ls", str(root))
+        run("fs-read", "ls", str(root / ".env"))
+        run("fs-read", "ls", "/etc")
+        listed = subprocess.run(["bash", "-c", DETECT], capture_output=True, text=True, timeout=30)
+        assert [(r["wrapper"], r["reason_class"], r["detail"])
+                for r in map(json.loads, listed.stdout.splitlines())] == [
+            ("git-ro", "option", "type:blob"), ("git-ro", "repo_config", "core.pager"),
+            ("git-ro", "repo_config", "unreadable"), ("fs-read", "deny", None),
+            ("fs-read", "containment", None)]
+
+    def test_long_repo_config_detail_is_capped_under_4096_bytes(self, harness):
+        root, _, log, run, _ = harness
+        repo = root / "r"
+        repo.mkdir()
+        _git("init", "-q", str(repo))
+        with open(repo / ".git" / "config", "a") as fh:
+            fh.writelines(f'[filter "f{n}"]\n\tclean = cat\n' for n in range(300))
+        assert run("git-ro", "status", "--repo", str(repo)).returncode == 2
+        (line,) = log.read_bytes().splitlines(keepends=True)
+        assert len(line) < 4096
+        row = json.loads(line)
+        assert row["reason_class"] == "repo_config" and row["detail"].endswith("[detail truncated]")
 
     def test_timeout_row(self, harness):
         root, _, _, run, rows = harness
@@ -274,7 +305,9 @@ def test_detection_query_lists_exactly_the_compromise_rows(tmp_path):
                          detail="type:blob")]
     log = tmp_path / "state" / "shellutil" / "invocations.jsonl"
     log.parent.mkdir(parents=True)
-    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    lines = [json.dumps(r) + "\n" for r in rows]
+    lines.insert(3, "not json {\n")  # a damaged line is skipped, the rows after it still listed
+    log.write_text("".join(lines))
     r = subprocess.run(["bash", "-c", DETECT], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert [json.loads(ln) for ln in r.stdout.splitlines()] == rows[2:]

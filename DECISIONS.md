@@ -785,3 +785,14 @@
 **Justification:** Spec US-CLIREG-SHELLUTIL-07 AC-01 accepted-risk clause; host measurements and the file census stay in the backlog story because this repository is public.
 **Outcome:** applied
 **Ref:** 8019718 (HEAD when logged, not the work commit)
+
+
+## Q71 — US-CLIREG-SHELLUTIL-07 — tradeoff
+
+**Question:** Q70 restated in full after the 2026-12-14 architecture panel (F3): what do the wrappers bound, and what risk is accepted for v1?
+**Options considered:** sandbox the calling agent / guarded, logged read path only
+**Chosen:** Supersedes Q70. Guarded, logged read path only. argv is model-chosen and wrapper output is untrusted text fed back to the agent, so content under the roots can carry injected instructions; the wrappers do not bound what the agent does next. Read-only is enforced in-process (guard.py, per-subcommand allowlists, the git config preflight), not by the OS. Wrapper output is returned unredacted: the operator ruling Q846 in the 00_Governance journal accepts that residual, and secret-shaped content is redacted where the agent request logs are written instead. The invocation log is evidence, not a control: it is not tamper-proof, the agent can write to it with its own tools, and a call that sets XDG_STATE_HOME writes its row where the detection query does not look. Rows are bounded (detail capped at 1024 bytes, argv cut to keep a line under 4096 bytes).
+**Decided-by:** agent
+**Justification:** US-CLIREG-SHELLUTIL-07 AC-01 accepted-risk clause and architecture-panel finding F3 (2026-12-14); host measurements stay in the backlog story because this repository is public.
+**Outcome:** applied
+**Ref:** 47587b1 (HEAD when logged, not the work commit)
