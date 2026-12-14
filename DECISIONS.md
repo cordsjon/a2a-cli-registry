@@ -796,3 +796,15 @@
 **Justification:** US-CLIREG-SHELLUTIL-07 AC-01 accepted-risk clause and architecture-panel finding F3 (2026-12-14); host measurements stay in the backlog story because this repository is public.
 **Outcome:** applied
 **Ref:** 47587b1 (HEAD when logged, not the work commit)
+
+
+## Q72 — US-CLIREG-SHELLUTIL-07 — tradeoff
+
+**Question:** Q71 restated with the full AC-04 content (argv exposure, secrets coverage, the Q833 residual, prompt-instructed interpreter): what do the wrappers bound, and what risk is accepted for v1?
+**Options considered:** sandbox the calling agent / guarded, logged read path only
+**Chosen:** Supersedes Q71 and restates the accepted risk in full. Guarded, logged read path only, not a sandbox for the agent. argv is model-chosen and wrapper output is untrusted text fed back to the gateway agent, so file content under the roots can carry injected instructions. The wrappers do not bound what the agent does next: its own terminal tool runs, without approval, any command that raises no dangerous-pattern or tirith finding, file reads included. Read-only is enforced in-process (guard.py, the per-subcommand allowlists, the git config preflight), not by the OS (no separate user, no sandbox profile): intended read-only, not OS-enforced. The interpreter and script path are only prompt-instructed. Secrets: ~/.hermes/secrets and ~/.ssh are stopped by two independent checks (outside the roots, and denied); .env and key files inside the roots by the deny list alone, and for git also by the exclude pathspecs. Residual brought in by Q833 in the 00_Governance journal: earlier tool output and fetched web text, excerpted into the agent request logs, can come back through fs-read, including a secret that lives outside every root. Wrapper output is returned unredacted: operator ruling Q846 in the 00_Governance journal accepts that residual, and secret-shaped content is redacted where the request logs are written instead. argv is logged unredacted in an owner-only file (0600 in a 0700 directory). The invocation log is evidence that a wrapper ran, not a control: it is not tamper-proof, since the agent runs as the same user and can change or delete its own rows, and a call that sets XDG_STATE_HOME writes its row where the detection query does not look. It catches malfunction and passive injection, not an agent covering its tracks. Rows are bounded: detail capped at 1024 bytes, argv cut to keep a line under 4096 bytes.
+**Decided-by:** agent
+**Justification:** US-CLIREG-SHELLUTIL-07 AC-04 content list; Q71 omitted argv exposure, the secrets coverage, the Q833 residual and the prompt-instructed interpreter. Host measurements stay in the backlog story because this repository is public.
+**Outcome:** applied
+**Ref:** 6e70ccc (HEAD when logged, not the work commit)
+**Supersedes:** Q71 — superseded
