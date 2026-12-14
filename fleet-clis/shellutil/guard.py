@@ -15,10 +15,12 @@ POSIX only (process groups); the wrappers drive POSIX tools.
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 
@@ -154,3 +156,113 @@ def run_capped(argv: list[str], deadline: float) -> Result:
 def _timeout(proc: subprocess.Popen) -> Result:
     _kill_group(proc)
     return Result(TIMEOUT_CODE, b"", f"timeout: {DEADLINE_S} s\n".encode(), timed_out=True)
+
+
+# --- policy: roots, deny list, kill switch (US-CLIREG-SHELLUTIL-05 AC-01) ---------------------
+#
+# policy.toml sits beside this file (realpath), so a wrapper and its policy always travel
+# together; no env var or argument points at another policy. The load fails closed: the
+# kill switch is the incident response, so a misspelt or mistyped key refuses every call.
+
+POLICY_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "policy.toml")
+_POLICY_KEYS = {"enabled": bool, "roots": list, "deny": list}
+
+
+class Refused(Exception):
+    """A refusal: exit 2, stderr `refused: <reason_class>` (+ `cause: <cause>` for policy)."""
+
+    def __init__(self, reason_class: str, cause: str | None = None) -> None:
+        super().__init__(reason_class)
+        self.reason_class = reason_class
+        self.cause = cause
+
+
+@dataclass
+class Policy:
+    roots: list   # realpath-resolved existing roots
+    deny: list    # patterns as written
+
+
+def load_policy(path: str = POLICY_PATH) -> Policy:
+    """Load in the fixed order; the first failure decides the refusal."""
+    try:
+        import tomllib  # imported here: --help must run on interpreters without it
+    except ImportError:
+        raise Refused("policy", "no_tomllib") from None
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        raise Refused("policy", "missing") from None
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        raise Refused("policy", "parse") from None
+    if (set(data) != set(_POLICY_KEYS)
+            or any(type(data[k]) is not t for k, t in _POLICY_KEYS.items())
+            or not data["roots"]
+            or not all(isinstance(x, str) for x in data["roots"] + data["deny"])):
+        raise Refused("policy", "schema")
+    if data["enabled"] is False:
+        raise Refused("disabled")
+    roots = [os.path.realpath(os.path.expanduser(r)) for r in data["roots"]]
+    roots = [r for r in roots if os.path.isdir(r)]
+    if not roots:
+        raise Refused("policy", "no_root")
+    return Policy(roots=roots, deny=list(data["deny"]))
+
+
+def is_under(path: str, root: str) -> bool:
+    """Equal to root, or below it: a plain prefix test would admit siblings (root-x)."""
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def is_denied(resolved: str, deny: list) -> bool:
+    for pattern in deny:
+        if pattern.endswith("/**") and not pattern.startswith("**/"):
+            if is_under(resolved, os.path.realpath(os.path.expanduser(pattern[:-3]))):
+                return True
+        elif pattern.startswith("**/"):
+            if fnmatch.fnmatchcase(os.path.basename(resolved), pattern[3:]):
+                return True
+    return False
+
+
+def check_path(token: str, policy: Policy) -> str:
+    """Resolve a path operand; deny first (it also covers prefixes outside the roots and
+    runs before any existence check), then containment. Returns the resolved path."""
+    resolved = os.path.realpath(os.path.expanduser(token))
+    if is_denied(resolved, policy.deny):
+        raise Refused("deny")
+    if not any(is_under(resolved, r) for r in policy.roots):
+        raise Refused("containment")
+    return resolved
+
+
+def refuse(exc: Refused, synopsis: str | None = None) -> int:
+    lines = [f"refused: {exc.reason_class}"]
+    if exc.cause:
+        lines.append(f"cause: {exc.cause}")
+    if exc.reason_class == "usage" and synopsis:
+        lines.append(synopsis)
+    sys.stderr.write("\n".join(lines) + "\n")
+    return 2
+
+
+def skeleton_main(argv: list, synopsis: str) -> int:
+    """The wrapper skeleton of US-CLIREG-SHELLUTIL-05: --help, the policy load and the path
+    checks. A call that passes them is refused `usage` until the wrapper stories add the
+    subcommands (fs-read: -04, git-ro: -02/-03)."""
+    if argv[:1] == ["--help"]:
+        print(synopsis)
+        return 0
+    try:
+        policy = load_policy()
+        if not argv or argv[0].startswith("-"):
+            raise Refused("usage")
+        for token in argv[1:]:
+            if not token.startswith("-"):
+                check_path(token, policy)
+        raise Refused("usage")
+    except Refused as exc:
+        return refuse(exc, synopsis)

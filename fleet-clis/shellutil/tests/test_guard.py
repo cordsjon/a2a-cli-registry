@@ -105,3 +105,108 @@ class TestExitContract:
         child, grandchild = map(int, pids.read_text().split())
         time.sleep(0.2)
         assert not _alive(child) and not _alive(grandchild)
+
+
+# --- policy (US-CLIREG-SHELLUTIL-05 AC-01) ----------------------------------------------------
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+FLEET = Path(__file__).resolve().parents[2]
+SYS_PY = "/usr/bin/python3"
+
+
+@pytest.fixture
+def harness(tmp_path, monkeypatch):
+    """Copies of shellutil and both wrappers under tmp_path, a fixture root, and a writer
+    for the policy.toml beside the copied guard.py (no override exists for its path)."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    for d in ("shellutil", "fs-read", "git-ro"):
+        shutil.copytree(FLEET / d, tmp_path / d, ignore=shutil.ignore_patterns("tests", "__pycache__", "policy.toml"))
+    root = tmp_path / "root"
+    root.mkdir()
+
+    def write_policy(text=None, *, roots=None, enabled="true"):
+        roots = [str(root)] if roots is None else roots
+        if text is None:
+            text = f'enabled = {enabled}\nroots = {roots!r}\ndeny = ["**/.env", "**/.env.*", "**/*.env"]\n'.replace("'", '"')
+        (tmp_path / "shellutil" / "policy.toml").write_text(text)
+
+    def run(*args, wrapper="fs-read", python=sys.executable, env=None, cwd=None):
+        script = tmp_path / wrapper / f"{wrapper}.py"
+        return subprocess.run([python, str(script), *args], capture_output=True, text=True,
+                              env=env, cwd=cwd, timeout=30)
+
+    return root, write_policy, run
+
+
+def _refused(r, reason, cause=None):
+    lines = r.stderr.splitlines()
+    assert r.returncode == 2, r.stderr
+    assert lines[0] == f"refused: {reason}"
+    if cause:
+        assert lines[1] == f"cause: {cause}"
+
+
+class TestPolicy:
+    @pytest.mark.parametrize("wrapper", ["fs-read", "git-ro"])
+    def test_help_under_bare_env_from_root_dir(self, harness, wrapper):
+        _, _, run = harness
+        r = run("--help", wrapper=wrapper, python=SYS_PY, env={"PATH": "/usr/bin:/bin"}, cwd="/")
+        assert r.returncode == 0 and r.stdout.startswith(f"usage: {wrapper}.py ")
+
+    def test_help_needs_no_policy(self, harness):
+        _, _, run = harness
+        assert run("--help").returncode == 0
+
+    @pytest.mark.parametrize("rel", [".env", "a/b/.env", "x.env"])
+    def test_env_files_denied_even_when_absent(self, harness, rel):
+        root, write_policy, run = harness
+        write_policy()
+        _refused(run("ls", str(root / rel)), "deny")
+
+    def test_path_outside_root_is_containment(self, harness, tmp_path):
+        root, write_policy, run = harness
+        write_policy()
+        sibling = tmp_path / "root-x"
+        sibling.mkdir()
+        _refused(run("ls", str(sibling)), "containment")
+
+    def test_missing_policy(self, harness):
+        root, _, run = harness
+        _refused(run("ls", str(root)), "policy", "missing")
+
+    def test_unparsable_policy(self, harness):
+        root, write_policy, run = harness
+        write_policy("enabled = = true\n")
+        _refused(run("ls", str(root)), "policy", "parse")
+
+    def test_no_existing_root(self, harness, tmp_path):
+        root, write_policy, run = harness
+        write_policy(roots=[str(tmp_path / "gone")])
+        _refused(run("ls", str(root)), "policy", "no_root")
+
+    @pytest.mark.parametrize("text", [
+        'enabled = "false"\nroots = ["{root}"]\ndeny = []\n',
+        'enable = false\nroots = ["{root}"]\ndeny = []\n',
+        'enabled = true\nroots = "{root}"\ndeny = []\n',
+    ])
+    def test_schema_faults_fail_closed(self, harness, text):
+        root, write_policy, run = harness
+        write_policy(text.format(root=root))
+        _refused(run("ls", str(root)), "policy", "schema")
+
+    def test_kill_switch(self, harness):
+        root, write_policy, run = harness
+        write_policy(enabled="false")
+        _refused(run("ls", str(root)), "disabled")
+
+    def test_no_tomllib_refuses_without_traceback(self, harness):
+        root, write_policy, run = harness
+        has = subprocess.run([SYS_PY, "-c", "import tomllib"], capture_output=True).returncode == 0
+        if has:
+            pytest.skip("this interpreter has tomllib")
+        write_policy()
+        r = run("ls", str(root), python=SYS_PY, env={"PATH": "/usr/bin:/bin"})
+        _refused(r, "policy", "no_tomllib")
+        assert "Traceback" not in r.stderr

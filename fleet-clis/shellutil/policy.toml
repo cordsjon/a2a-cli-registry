@@ -1,0 +1,15 @@
+# shellutil policy: read by fs-read and git-ro through guard.py. The load fails closed:
+# a missing, unparsable or misspelt file refuses every call. Set enabled = false to stop
+# both wrappers at once.
+enabled = true
+roots = ["~/projects", "~/.hermes/hermes-adapter", "~/.hermes/state"]
+deny = [
+    "~/.hermes/secrets/**",
+    "~/.ssh/**",
+    "~/Library/Keychains/**",
+    "**/.env",
+    "**/.env.*",
+    "**/*.env",
+    "**/*.pem",
+    "**/*.key",
+]
