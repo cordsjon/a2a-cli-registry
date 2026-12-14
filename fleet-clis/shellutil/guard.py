@@ -97,7 +97,8 @@ class _StdoutCap:
     with no newline yet is held raw, and overflows once its raw length passes the byte
     budget: that bounds memory, at the cost of judging an unterminated line by its raw size."""
 
-    def __init__(self) -> None:
+    def __init__(self, raw: bool = False) -> None:
+        self.raw = raw               # raw=True: no sanitising (in-process consumers)
         self.kept = bytearray()
         self.kept_raw = 0            # raw bytes of the source lines behind `kept`
         self.kept_lines = 0          # lines emitted in full
@@ -126,7 +127,7 @@ class _StdoutCap:
             self._overflow()
 
     def _keep(self, line: bytes | bytearray) -> None:
-        clean = sanitise(line).encode("utf-8")
+        clean = bytes(line) if self.raw else sanitise(line).encode("utf-8")
         if self.kept_lines < MAX_LINES and len(self.kept) + len(clean) <= MAX_BYTES:
             self.kept += clean
             self.kept_raw += len(line)
@@ -139,7 +140,8 @@ class _StdoutCap:
         in part; any later line that does not fit is omitted whole."""
         line = self.pending if line is None else line
         if self.kept_lines == 0 and not self.kept:
-            clean = sanitise(line).encode("utf-8") if clean is None else clean
+            if clean is None:
+                clean = bytes(line) if self.raw else sanitise(line).encode("utf-8")
             piece = _cut_sanitised(clean, MAX_BYTES)
             self.kept += piece
             self.kept_raw += len(piece)  # the raw extent of a cut line is not tracked
@@ -169,11 +171,17 @@ def _kill_group(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
-def run_capped(argv: list[str], deadline: float) -> Result:
-    """Run argv under the deadline and caps; see the module docstring."""
+def run_capped(argv: list[str], deadline: float, env: dict | None = None,
+               raw: bool = False) -> Result:
+    """Run argv under the deadline and caps; see the module docstring.
+
+    `env` is passed to Popen; None keeps the caller's environment (US-CLIREG-SHELLUTIL-02).
+    `raw=True` skips sanitising, for output a wrapper consumes in-process and never
+    relays, such as git-ro's `--null`-separated config read, whose NUL separators
+    sanitise() would strip. Relayed output keeps the default."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
-    out, err = _StdoutCap(), bytearray()
+                            stderr=subprocess.PIPE, start_new_session=True, env=env)
+    out, err = _StdoutCap(raw), bytearray()
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, "out")
     sel.register(proc.stderr, selectors.EVENT_READ, "err")
@@ -199,7 +207,8 @@ def run_capped(argv: list[str], deadline: float) -> Result:
         proc.stdout.close()
         proc.stderr.close()
     stdout = out.finish()
-    stderr = _cut_sanitised(sanitise(err).encode("utf-8"), STDERR_BYTES)
+    stderr = (_utf8_cut(err, STDERR_BYTES) if raw
+              else _cut_sanitised(sanitise(err).encode("utf-8"), STDERR_BYTES))
     return Result(code, stdout, stderr, truncated=out.truncated)
 
 
