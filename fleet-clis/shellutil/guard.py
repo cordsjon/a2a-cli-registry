@@ -228,12 +228,19 @@ _POLICY_KEYS = {"enabled": bool, "roots": list, "deny": list}
 
 
 class Refused(Exception):
-    """A refusal: exit 2, stderr `refused: <reason_class>` (+ `cause: <cause>` for policy)."""
+    """A refusal: exit 2, stderr `refused: <reason_class>` (+ `cause: <cause>` for policy).
 
-    def __init__(self, reason_class: str, cause: str | None = None) -> None:
+    `extra` lines follow the first line (`token: <t>` for option, `keys: <k>` for
+    repo_config, US-CLIREG-SHELLUTIL-03). `detail` is for the AC-07 invocation-log row
+    (US-CLIREG-SHELLUTIL-07) and is never printed here."""
+
+    def __init__(self, reason_class: str, cause: str | None = None,
+                 extra: list | None = None, detail: str | None = None) -> None:
         super().__init__(reason_class)
         self.reason_class = reason_class
         self.cause = cause
+        self.extra = list(extra) if extra else []
+        self.detail = detail
 
 
 @dataclass
@@ -302,6 +309,7 @@ def refuse(exc: Refused, synopsis: str | None = None) -> int:
     lines = [f"refused: {exc.reason_class}"]
     if exc.cause:
         lines.append(f"cause: {exc.cause}")
+    lines += exc.extra
     if exc.reason_class == "usage" and synopsis:
         lines.append(synopsis)
     sys.stderr.write("\n".join(lines) + "\n")
@@ -328,9 +336,13 @@ def _read_text(path: str) -> str | None:
         return None
 
 
-def self_check() -> int:
+def self_check(extra_check=None) -> int:
     """Print one WARNING line per problem, then `self-check: ok` (exit 0) or
-    `self-check: <n> warning(s)` (exit 1). Prints no file content."""
+    `self-check: <n> warning(s)` (exit 1). Prints no file content.
+
+    `extra_check` (US-CLIREG-SHELLUTIL-03 AC-02): a callable returning a list of
+    WARNING lines, run after the fixed checks; git-ro passes its git-version floor,
+    fs-read passes nothing."""
     warnings, disabled = [], False
     try:
         load_policy()
@@ -349,6 +361,8 @@ def self_check() -> int:
     config = os.path.expanduser(os.environ.get("SHELLUTIL_HERMES_CONFIG") or HERMES_CONFIG_PATH)
     if _read_text(config) is None:  # the max_bytes scan of this file is US-CLIREG-SHELLUTIL-06's
         warnings.append(f"WARNING cannot read {config}")
+    if extra_check is not None:
+        warnings.extend(extra_check())
     for line in warnings:
         print(line)
     if warnings:
@@ -358,15 +372,15 @@ def self_check() -> int:
     return 0
 
 
-def skeleton_main(argv: list, synopsis: str) -> int:
+def skeleton_main(argv: list, synopsis: str, extra_check=None) -> int:
     """The wrapper skeleton of US-CLIREG-SHELLUTIL-05: --help, --self-check, the policy load
     and the path checks. A call that passes them is refused `usage` until the wrapper stories
-    add the subcommands (fs-read: -04, git-ro: -02/-03)."""
+    add the subcommands (fs-read: -04, git-ro: -02/-03). `extra_check` goes to self_check()."""
     if argv[:1] == ["--help"]:
         print(synopsis)
         return 0
     if argv[:1] == ["--self-check"]:
-        return self_check() if len(argv) == 1 else refuse(Refused("usage"), synopsis)
+        return self_check(extra_check) if len(argv) == 1 else refuse(Refused("usage"), synopsis)
     try:
         policy = load_policy()
         if not argv or argv[0].startswith("-"):
