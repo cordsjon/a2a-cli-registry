@@ -808,3 +808,13 @@
 **Outcome:** applied
 **Ref:** 6e70ccc (HEAD when logged, not the work commit)
 **Supersedes:** Q71 — superseded
+
+
+## Q73 — carried item, HANDOVER-a2a-cli-registry-2026-12-14-2335 Open Item 5 — tradeoff
+
+**Question:** The end-to-end runs of the pdf-tools, diar1 and funroadtrip smoke seeds have been carried through several handovers (a real run populates the live registry). Run them now?
+**Chosen:** Deferred; drop them from the carry list. Finish the core SHELLUTIL issues first.
+**Decided-by:** human
+**Justification:** Operator, session ae770ddd 2026-12-15: funroadtrip and pdf are deferred, we just want to finish the core issues here.
+**Outcome:** applied
+**Ref:** beac720 (HEAD when logged, not the work commit)
