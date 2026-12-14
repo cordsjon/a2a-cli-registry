@@ -107,6 +107,9 @@ row = (",".join(cap["intent_tags"]), ",".join(cap["input_types"]),
        ",".join(cap["output_types"]), cap["side_effect"], cap["confidence"])
 con = sqlite3.connect(db, timeout=30)
 try:
+    # register_cli.py warns and exits 0 when it cannot write the row; fail loud here.
+    if con.execute("SELECT 1 FROM cli WHERE slug=?", (e["slug"],)).fetchone() is None:
+        sys.exit(f"apply: no cli row for {e['slug']} after register_cli.py -- not registered")
     cur = con.execute("SELECT id FROM capability WHERE cli_slug=? AND provenance='manual'", (e["slug"],))
     hit = cur.fetchone()
     if hit:

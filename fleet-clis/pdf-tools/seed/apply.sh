@@ -98,6 +98,10 @@ if ! "$PY" -m core.cli.main populate --config "$CONFIG" --dry-run; then
   exit 1
 fi
 echo "apply: populating registry..."
-"$PY" -m core.cli.main populate --config "$CONFIG" 2>&1 | tail -3
+# A pipe into tail would hide a failed populate (set -e sees only tail's status).
+POP_RC=0
+POP_OUT=$("$PY" -m core.cli.main populate --config "$CONFIG" 2>&1) || POP_RC=$?
+printf '%s\n' "$POP_OUT" | tail -3
+[ "$POP_RC" -eq 0 ] || { echo "apply: populate failed (exit $POP_RC) -- not registered" >&2; exit 1; }
 
 echo "apply: done. Verify with: $PY -c \"from core.store.db import init_db,get_session; from core.catalog.queries import search_clis; e=init_db('registry.db'); s=get_session(e).__enter__(); print([h['slug'] for h in search_clis(s,'pdf') if 'pdf-tools' in h['slug']])\""
