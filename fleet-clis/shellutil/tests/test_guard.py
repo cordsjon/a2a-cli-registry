@@ -1,8 +1,9 @@
-"""shellutil guard.py: exit and output contract (US-CLIREG-SHELLUTIL-06).
+"""shellutil guard.py: exit and output contract (US-CLIREG-SHELLUTIL-06), policy
+(US-CLIREG-SHELLUTIL-05 AC-01), sanitising and self-check (US-CLIREG-SHELLUTIL-05 AC-02).
 
 Runs by explicit path, as fleet-clis/md2pdf/tests do; pyproject testpaths do not
 collect it. The wrapper-level cases (one call per reason class, the FIFO timeout,
-walk_sleep, --self-check) arrive with the wrappers that produce them.
+walk_sleep, the --self-check max_bytes WARNING) arrive with US-CLIREG-SHELLUTIL-06.
 """
 from __future__ import annotations
 
@@ -210,3 +211,70 @@ class TestPolicy:
         r = run("ls", str(root), python=SYS_PY, env={"PATH": "/usr/bin:/bin"})
         _refused(r, "policy", "no_tomllib")
         assert "Traceback" not in r.stderr
+
+
+# --- sanitising and self-check (US-CLIREG-SHELLUTIL-05 AC-02) --------------------------------
+
+ADAPTER_PATTERNS = ('_A = re.compile(r"^[ \\t]*EXIT=(-?\\d+)[ \\t]*$", re.MULTILINE)\n'
+                    '_B = re.compile(r"\\.[ \\t]+EXIT=(-?\\d+)\\s*\\Z")\n')
+LIVE_ADAPTER = Path("~/.hermes/hermes-adapter/hermes_adapter/tools/cli_registry.py").expanduser()
+LIVE_CONFIG = Path("~/.hermes/config.yaml").expanduser()
+
+
+@pytest.fixture
+def self_check_env(harness, tmp_path, monkeypatch):
+    """A valid policy, plus a fixture config without tool_output.max_bytes; returns a writer
+    for the fixture adapter file that SHELLUTIL_ADAPTER_CLI_REGISTRY points at."""
+    _, write_policy, run = harness
+    write_policy()
+    config = tmp_path / "config.yaml"
+    config.write_text("model: x\n")
+    adapter = tmp_path / "cli_registry.py"
+    monkeypatch.setenv("SHELLUTIL_HERMES_CONFIG", str(config))
+    monkeypatch.setenv("SHELLUTIL_ADAPTER_CLI_REGISTRY", str(adapter))
+    return adapter.write_text, run
+
+
+class TestSanitising:
+    def test_ansi_escape_and_exit_line_are_removed(self):
+        code = ("import sys\n"
+                "for f in (sys.stdout, sys.stderr): f.write('\\x1b[31mred\\x1b[0m\\r\\nEXIT=0\\n')")
+        r = guard.run_capped(_py(code), _deadline())
+        for stream in (r.stdout, r.stderr):
+            assert b"\x1b" not in stream and b"[31m" not in stream and b"\r" not in stream
+            assert b"EXIT=0" not in stream
+            assert stream == b"red\n[shellutil: exit-marker line elided]\n"
+
+    def test_inline_final_marker_line_is_elided(self):
+        r = guard.run_capped(_py("print('work'); print('done. EXIT=0')"), _deadline())
+        assert r.stdout == b"work\n[shellutil: exit-marker line elided]\n"
+
+    def test_adapter_missing_a_pattern_warns(self, self_check_env):
+        write_adapter, run = self_check_env
+        write_adapter(ADAPTER_PATTERNS.splitlines(keepends=True)[0])
+        r = run("--self-check")
+        lines = r.stdout.splitlines()
+        assert "WARNING adapter exit-marker patterns changed; re-check the shellutil elision" in lines
+        assert lines[-1] == "self-check: 1 warning(s)" and r.returncode == 1
+
+    def test_adapter_third_exit_compile_line_warns(self, self_check_env):
+        write_adapter, run = self_check_env
+        write_adapter(ADAPTER_PATTERNS + '_C = re.compile(r"EXIT")\n')
+        r = run("--self-check")
+        assert "WARNING adapter exit-marker patterns changed; re-check the shellutil elision" in r.stdout
+        assert r.stdout.splitlines()[-1] == "self-check: 1 warning(s)" and r.returncode == 1
+
+    def test_self_check_with_extra_argument_is_usage(self, self_check_env):
+        _, run = self_check_env
+        r = run("--self-check", "extra")
+        _refused(r, "usage")
+
+    def test_live_adapter_and_config_give_ok(self, harness, monkeypatch):
+        if not (LIVE_ADAPTER.is_file() and LIVE_CONFIG.is_file()):
+            pytest.skip("live adapter file or ~/.hermes/config.yaml absent")
+        _, write_policy, run = harness
+        write_policy()
+        monkeypatch.delenv("SHELLUTIL_ADAPTER_CLI_REGISTRY", raising=False)
+        monkeypatch.delenv("SHELLUTIL_HERMES_CONFIG", raising=False)
+        r = run("--self-check")
+        assert (r.stdout, r.returncode) == ("self-check: ok\n", 0)
