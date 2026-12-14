@@ -16,7 +16,10 @@ class Cli(SQLModel, table=True):
     health_cmd: Optional[str] = None
     health_status: str = "unknown"                   # healthy/unhealthy/unknown/stale/not_standalone
     health_checked_at: Optional[float] = None
-    work_status: str = "unknown"                     # launch_spec.smoke result: pass/fail/unknown. health_status only says it launches
+    # launch_spec.smoke result: pass/fail/unknown. health_status only says it launches.
+    # server_default matches the migration (store/migrations.py), so a fresh DB accepts the
+    # raw INSERTs that omit the column, as an upgraded one does.
+    work_status: str = Field(default="unknown", sa_column_kwargs={"server_default": "unknown"})
     work_checked_at: Optional[float] = None
     not_standalone: bool = False                    # US-CLIAUDIT-83: known not-a-standalone-CLI (sub-app or no-parser batch); never probed
     fixed_by: Optional[str] = None                   # 'remediation' if auto-fixed; else None
