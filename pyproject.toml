@@ -51,6 +51,9 @@ include = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests", "bridge"]
+# importlib: fleet-clis/<slug>/tests/ hold same-named files (test_seed.py) in dirs that
+# cannot be packages (hyphenated names); the default prepend mode refuses to collect both.
+addopts = "--import-mode=importlib"
 markers = [
     "slow: cross-process tests that spawn subprocesses (deselect with -m 'not slow')",
     "e2e: real network/pip; deselect with -m 'not e2e'",

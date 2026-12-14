@@ -1,0 +1,19 @@
+{
+  "_comment": "Committed source-of-truth for the git-ro registry entry. The live feed (demo/cli-audit/latest.json) and the registry DB are gitignored generated state, so this entry does NOT travel with git. Apply it on any machine with `sh fleet-clis/git-ro/seed/apply.sh`. lang=python so the Python adapter emits kind=python_module with script_path, the only launch_spec kind hermes-adapter's _resolve_command can dispatch. The subject words sit in both the description and intent_tags, because producer terms match the slug + description or the capability vocabulary. Path is resolved at apply time — do not hardcode it here.",
+  "entries": [
+    {
+      "slug": "git-ro",
+      "lang": "python",
+      "path": "__RESOLVED_AT_APPLY__",
+      "description": "Read-only git for one repo: status, log, diff, branch, show.",
+      "not_standalone": false,
+      "capability": {
+        "intent_tags": ["git", "status", "log", "diff", "branch", "show"],
+        "input_types": [],
+        "output_types": ["text"],
+        "side_effect": "none",
+        "confidence": "declared"
+      }
+    }
+  ]
+}
