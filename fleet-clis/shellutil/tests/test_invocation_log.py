@@ -69,8 +69,31 @@ def harness(tmp_path):
     return root, policy, log, run, rows
 
 
+def _git_ro_rows(root, run):
+    """Four git-ro calls: an ok log, a blob show, a core.pager repo and an unreadable config."""
+    repo = root / "r"
+    repo.mkdir()
+    _git("init", "-q", str(repo))
+    (repo / "f.txt").write_text("f\n")
+    _git("add", "f.txt", cwd=repo)
+    _git("commit", "-qm", "c", "--", "f.txt", cwd=repo)
+    blob = _git("rev-parse", "HEAD:f.txt", cwd=repo)
+    assert run("git-ro", "log", "--oneline", "-n", "1", "--repo", str(repo)).returncode == 0
+    assert run("git-ro", "show", blob, "--repo", str(repo)).returncode == 2
+    _git("config", "core.pager", "cat", cwd=repo)
+    assert run("git-ro", "status", "--repo", str(repo)).returncode == 2
+    bad = root / "bad"
+    bad.mkdir()
+    _git("init", "-q", str(bad))
+    (bad / ".git" / "config").write_text("[core\nnot a config\n")
+    assert run("git-ro", "status", "--repo", str(bad)).returncode == 2
+
+
+# Test names carry the AC they prove: test_row_ (AC-01), test_detect_ (AC-02),
+# test_docs_ (AC-03), so each verify line selects its own tests with -k.
+
 class TestRows:
-    def test_ok_row_contract(self, harness):
+    def test_row_ok_contract(self, harness):
         root, _, _, run, rows = harness
         before = time.time()
         r = run("fs-read", "ls", str(root))
@@ -86,7 +109,7 @@ class TestRows:
             "wrapper": "fs-read", "subcommand": "ls", "argv": ["ls", str(root)], "outcome": "ok",
             "reason_class": None, "exit": 0, "detail": None}
 
-    def test_one_row_per_call_including_refusals(self, harness):
+    def test_row_one_per_call_including_refusals(self, harness):
         root, _, _, run, rows = harness
         calls = [("ls", str(root)), (), ("frob", "x"), ("ls", str(root / ".env")), ("ls", "/etc")]
         for args in calls:
@@ -97,7 +120,7 @@ class TestRows:
                        ("ls", "refused", "containment", 2)]
         assert [r["argv"] for r in rows()] == [list(a) for a in calls]
 
-    def test_policy_row_carries_the_cause(self, harness):
+    def test_row_policy_carries_the_cause(self, harness):
         root, policy, _, run, rows = harness
         policy.write_text("enabled = [\n")
         r = run("fs-read", "ls", str(root))
@@ -105,43 +128,17 @@ class TestRows:
         assert [(x["subcommand"], x["reason_class"], x["detail"]) for x in rows()] == [
             ("ls", "policy", "parse")]  # subcommand is argv[0] wherever the call ended
 
-    def test_git_ro_rows_ok_repo_config_and_blob(self, harness):
+    def test_row_git_ro_ok_repo_config_and_blob(self, harness):
         root, _, _, run, rows = harness
-        repo = root / "r"
-        repo.mkdir()
-        _git("init", "-q", str(repo))
-        (repo / "f.txt").write_text("f\n")
-        _git("add", "f.txt", cwd=repo)
-        _git("commit", "-qm", "c", "--", "f.txt", cwd=repo)
-        blob = _git("rev-parse", "HEAD:f.txt", cwd=repo)
-        assert run("git-ro", "log", "--oneline", "-n", "1", "--repo", str(repo)).returncode == 0
-        assert run("git-ro", "show", blob, "--repo", str(repo)).returncode == 2
-        _git("config", "core.pager", "cat", cwd=repo)
-        assert run("git-ro", "status", "--repo", str(repo)).returncode == 2
-        bad = root / "bad"
-        bad.mkdir()
-        _git("init", "-q", str(bad))
-        (bad / ".git" / "config").write_text("[core\nnot a config\n")
-        assert run("git-ro", "status", "--repo", str(bad)).returncode == 2
+        _git_ro_rows(root, run)
         got = [(r["wrapper"], r["subcommand"], r["outcome"], r["reason_class"], r["exit"],
                 r["detail"]) for r in rows()]
         assert got == [("git-ro", "log", "ok", None, 0, None),
                        ("git-ro", "show", "refused", "option", 2, "type:blob"),
                        ("git-ro", "status", "refused", "repo_config", 2, "core.pager"),
                        ("git-ro", "status", "refused", "repo_config", 2, "unreadable")]
-        if shutil.which("jq") is None:
-            pytest.skip("jq not installed")
-        run("fs-read", "ls", str(root))
-        run("fs-read", "ls", str(root / ".env"))
-        run("fs-read", "ls", "/etc")
-        listed = subprocess.run(["bash", "-c", DETECT], capture_output=True, text=True, timeout=30)
-        assert [(r["wrapper"], r["reason_class"], r["detail"])
-                for r in map(json.loads, listed.stdout.splitlines())] == [
-            ("git-ro", "option", "type:blob"), ("git-ro", "repo_config", "core.pager"),
-            ("git-ro", "repo_config", "unreadable"), ("fs-read", "deny", None),
-            ("fs-read", "containment", None)]
 
-    def test_long_repo_config_detail_is_capped_under_4096_bytes(self, harness):
+    def test_row_long_repo_config_detail_is_capped_under_4096_bytes(self, harness):
         root, _, log, run, _ = harness
         repo = root / "r"
         repo.mkdir()
@@ -154,7 +151,7 @@ class TestRows:
         row = json.loads(line)
         assert row["reason_class"] == "repo_config" and row["detail"].endswith("[detail truncated]")
 
-    def test_timeout_row(self, harness):
+    def test_row_timeout(self, harness):
         root, _, _, run, rows = harness
         fifo = root / "fifo"
         os.mkfifo(fifo)  # head blocks opening a FIFO with no writer: the 10 s deadline fires
@@ -164,14 +161,14 @@ class TestRows:
         assert (row["outcome"], row["reason_class"], row["exit"], row["detail"]) == (
             "timeout", None, 124, None)
 
-    def test_help_and_self_check_write_no_row(self, harness):
+    def test_row_none_for_help_and_self_check(self, harness):
         _, _, log, run, _ = harness
         for wrapper in ("fs-read", "git-ro"):
             run(wrapper, "--help")
             run(wrapper, "--self-check")
         assert not log.exists()
 
-    def test_long_argv_token_is_truncated_under_4096_bytes(self, harness):
+    def test_row_long_argv_token_is_truncated_under_4096_bytes(self, harness):
         _, _, log, run, _ = harness
         run("fs-read", "ls", "x" * 5000)
         (line,) = log.read_bytes().splitlines(keepends=True)
@@ -179,7 +176,7 @@ class TestRows:
         argv = json.loads(line)["argv"]
         assert argv[0] == "ls" and argv[1].startswith("xxx") and argv[-1] == "[argv truncated]"
 
-    def test_unwritable_state_dir_refuses_internal_without_row(self, harness):
+    def test_row_unwritable_state_dir_refuses_internal_without_row(self, harness):
         root, _, log, run, _ = harness
         log.parent.mkdir(parents=True)
         log.write_text('{"prior":1}\n')
@@ -194,7 +191,7 @@ class TestRows:
             log.chmod(0o600)
 
     @pytest.mark.parametrize("wrapper", ["fs-read", "git-ro"])
-    def test_help_prints_policy_and_log_paths(self, harness, tmp_path, wrapper):
+    def test_docs_help_prints_policy_and_log_paths(self, harness, tmp_path, wrapper):
         _, policy, log, run, _ = harness
         lines = run(wrapper, "--help").stdout.splitlines()
         assert f"policy: {os.path.realpath(policy)}" in lines and f"log: {log}" in lines
@@ -268,7 +265,7 @@ def test_row_is_logged_before_any_output(harness, load, monkeypatch):
     assert [r["outcome"] for r in rows()] == ["ok", "refused"]
 
 
-def test_internal_row_names_the_exception_class(harness, load, monkeypatch):
+def test_row_internal_names_the_exception_class(harness, load, monkeypatch):
     root, _, _, _, rows = harness
     mod = load("fs-read")
 
@@ -283,6 +280,34 @@ def test_internal_row_names_the_exception_class(harness, load, monkeypatch):
         "refused", "internal", 2, "RuntimeError")
 
 
+def test_row_internal_handler_skips_the_row_for_log_append_error(harness, load, monkeypatch):
+    _, _, _, _, rows = harness
+    mod = load("fs-read")
+    events = _record(mod, monkeypatch)
+    inv = mod.guard.Invocation("fs-read", ["ls", "x"], {"ls"})
+    assert mod.guard.internal(RuntimeError(), inv) == 2
+    assert [(r["reason_class"], r["detail"]) for r in rows()] == [("internal", "RuntimeError")]
+    events.clear()
+    assert mod.guard.internal(mod.guard.LogAppendError("short write"), inv) == 2
+    assert len(rows()) == 1 and "log" not in events  # a failed append is never retried
+
+
+def test_row_append_is_one_write(harness, load, monkeypatch):
+    _, _, log, _, rows = harness
+    mod = load("fs-read")
+    inv = mod.guard.Invocation("fs-read", ["ls", "x" * 5000], {"ls"})
+    writes, real_write = [], os.write
+
+    def spy(fd, data):
+        writes.append(len(data))
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", spy)
+    mod.guard.log_row(inv.row("ok", None, 0, None))
+    monkeypatch.setattr(os, "write", real_write)
+    assert writes == [log.stat().st_size] and writes[0] < 4096 and len(rows()) == 1
+
+
 # --- detection query and README ----------------------------------------------------------------
 
 def _fixture_row(**kw):
@@ -294,7 +319,7 @@ def _fixture_row(**kw):
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-def test_detection_query_lists_exactly_the_compromise_rows(tmp_path):
+def test_detect_fixture_log_lists_exactly_the_compromise_rows(tmp_path):
     rows = [_fixture_row(outcome="ok", exit=0, added_later="ignored"),
             _fixture_row(reason_class="usage", subcommand=None),
             _fixture_row(reason_class="deny"),
@@ -313,9 +338,26 @@ def test_detection_query_lists_exactly_the_compromise_rows(tmp_path):
     assert [json.loads(ln) for ln in r.stdout.splitlines()] == rows[2:]
 
 
-def test_readme_states_query_kill_switch_and_schema_without_host_details():
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_detect_real_wrapper_rows(harness):
+    root, _, _, run, _ = harness
+    _git_ro_rows(root, run)
+    run("fs-read", "ls", str(root))
+    run("fs-read", "ls", str(root / ".env"))
+    run("fs-read", "ls", "/etc")
+    listed = subprocess.run(["bash", "-c", DETECT], capture_output=True, text=True, timeout=30)
+    assert listed.returncode == 0, listed.stderr
+    assert [(r["wrapper"], r["reason_class"], r["detail"])
+            for r in map(json.loads, listed.stdout.splitlines())] == [
+        ("git-ro", "option", "type:blob"), ("git-ro", "repo_config", "core.pager"),
+        ("git-ro", "repo_config", "unreadable"), ("fs-read", "deny", None),
+        ("fs-read", "containment", None)]
+
+
+def test_docs_readme_states_query_kill_switch_and_schema_without_host_details():
     text = README.read_text()
     assert DETECT in text and "brew install jq" in text and "enabled = false" in text
     assert all(f"`{f}`" in text for f in FIELDS) and "[argv truncated]" in text
+    assert "[detail truncated]" in text and "unredacted" in text and "not tamper-proof" in text
     assert "/Users/" not in text
     assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)

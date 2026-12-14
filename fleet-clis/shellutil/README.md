@@ -56,8 +56,8 @@ concurrent rows from both wrappers whole. The log is not rotated.
 |---|---|---|
 | `ts` | string | the call's start instant, UTC, `YYYY-MM-DDTHH:MM:SS.mmmZ`; the 10 s deadline counts from it |
 | `wrapper` | string | `fs-read` or `git-ro` |
-| `subcommand` | string or null | the subcommand, or null when none was resolved |
-| `argv` | list of strings | the arguments as received, unexpanded |
+| `subcommand` | string or null | the first argument when it is one of the wrapper's subcommand names, else null, wherever the call ended |
+| `argv` | list of strings | the arguments as received, unexpanded and unredacted |
 | `outcome` | string | `ok`, `refused` or `timeout` |
 | `reason_class` | string or null | null on `ok` and `timeout`, else the refusal class |
 | `exit` | integer | the tool's own code on `ok`, 2 on `refused`, 124 on `timeout` |
@@ -66,6 +66,10 @@ concurrent rows from both wrappers whole. The log is not rotated.
 `detail` is capped at 1024 bytes first, ending in ` [detail truncated]` when cut. After that `argv` is the only field cut. When a row would reach 4096 bytes, tokens are
 dropped from the end, the first token that does not fit is cut to what fits, and the
 list ends with the literal element `[argv truncated]`.
+
+`argv` is logged unredacted, so an argument the agent chose can carry a secret into the
+log. The log is owner-only (a 0600 file in a 0700 directory), which still makes it
+readable by the user the agent runs as.
 
 Compatibility: keys may be added in later versions, never renamed, retyped or
 removed. Readers ignore keys they do not know.
