@@ -1203,3 +1203,23 @@
 **Justification:** Beyond Q105: a fresh tmp dir is what makes the AC-01 never-imported sentinel proof sound, since a stale sentinel in a committed tree would be indistinguishable from a pass. Cost: fixture sources are strings, so a typo surfaces as a detection assertion failure, not at lint time. Re-filed from 7c1d571, where it was Q91.
 **Outcome:** applied
 **Ref:** 5b0a63e
+## Q108 — US-CLIREG-VOCAB-OP-02 — deviation
+
+**Question:** AC-03 asks for the cold-path measurement and the symmetric-difference check "on the live catalog", but the op does not exist on the running service until this branch merges, and AC-01's own live proof is explicitly post-merge. Where does the pre-merge measurement run?
+**Options considered:** merge first, then measure against the launchd service / point the launchd service at the worktree / serve the worktree code on a spare port against a snapshot of the live database / defer AC-03 to the runner
+**Chosen:** Serve the worktree code on a spare port (9213) against a `sqlite3 .backup` snapshot of the live registry database, and run both harnesses against that. The launchd service (9113) was never touched and answered 200 throughout. The snapshot carried 750 CLIs, 670 enabled, 612 capability rows, so the catalog is the live one; only the port and the process differ. Both harnesses were deleted afterwards, as AC-03 requires.
+**Decided-by:** agent
+**Justification:** AC-03 gates the merge ("listed here as a finding before AC-02 merges"), so it cannot itself require a merged op; a snapshot also removes any chance of write contention on the live file (tenet 4). Measuring against the service would have measured the pre-change code: `.venv/bin/a2a-cli-registry` in a worktree carries an absolute shebang to the main checkout's interpreter and served the old `core` package — MCP answered "tool not listed" and REST 404 until the server was restarted as `python -m core.cli.main serve`. Figures are recorded in the hermes-adapter commit, not here, following the Q71/Q72 convention for this public repository.
+**Outcome:** assumed
+**Ref:** b608a45 (registry half, re-landed as 6678acb); hermes-adapter 15fccf9 (adapter half, carries the figures). Logged 2026-12-17 as Q74 on unlanded branch s/dab5db39/work; renumbered on re-land because master had since used Q74.
+
+
+## Q109 — US-CLIREG-VOCAB-OP-02 — deviation
+
+**Question:** AC-02 enumerates the permitted test changes ("`_wire` and the deadline test ... and five tests in `test_full_catalog_vocab.py`"), but deleting `_candidate_vocab` breaks more test wiring than that list names. Edit beyond the list, or leave the suite red?
+**Options considered:** keep `_candidate_vocab` as a dead helper so the listed set stays exact / edit every site the deletion breaks / narrow the story
+**Chosen:** Edit every site the deletion breaks. Three further `monkeypatch.setattr(cli_registry, "_candidate_vocab", ...)` calls in `test_cli_fused_handler.py` (all in tests that already stub `_full_catalog_vocab`, so the stub was dead wiring) and seven `_wire(vocab=...)` call sites — two of them in `tests/unit/test_cli_exit_marker.py`, which imports `_wire` across modules and is not named in AC-02 at all. No behaviour assertion changed and no test was deleted.
+**Decided-by:** agent
+**Justification:** `monkeypatch.setattr` raises `AttributeError` for a missing attribute and `_wire` would raise `TypeError` on the removed kwarg, so the listed set cannot be honoured literally while the helper is gone; the alternative (keeping a dead helper) contradicts AC-02's "`_candidate_vocab` ... is deleted". The extra edits are mechanical, not semantic.
+**Outcome:** assumed
+**Ref:** hermes-adapter 15fccf9; `tests/unit/test_cli_exit_marker.py:170,194`. Logged 2026-12-17 as Q75 on unlanded branch s/dab5db39/work; renumbered on re-land.
