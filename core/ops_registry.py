@@ -62,6 +62,12 @@ OPS = [
        {"type": "object", "properties": {}},
        "Return the typed chaining graph of the catalog: which CLI outputs can feed "
        "which CLI inputs, for reasoning about multi-step pipelines before planning one."),
+    Op("get_cli_vocabulary", queries.cli_vocabulary,
+       {"type": "object", "properties": {}},
+       "Return the registry's registered capability vocabulary: every typed "
+       "input and output port declared by the enabled catalog CLIs, as one "
+       "sorted list of strings, so a caller can constrain goal types to tags "
+       "that really exist before calling plan_cli_chain."),
     Op("plan_cli_chain", queries.plan_cli_chain,
        {"type": "object", "properties": {
            "goal_inputs": _str_array("Typed ports you already have, from the registered "

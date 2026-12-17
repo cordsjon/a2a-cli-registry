@@ -111,6 +111,10 @@ def create_app(session_factory, *, mcp_session=None):
     def graph(session=Depends(_request_session)):
         return queries.cli_graph(session)
 
+    @app.get("/vocabulary", dependencies=[Depends(_require_token)])
+    def vocabulary(session=Depends(_request_session)):
+        return queries.cli_vocabulary(session)
+
     @app.get("/playbooks", dependencies=[Depends(_require_token)])
     def playbooks(query: str = "", session=Depends(_request_session)):
         from core.playbooks.queries import list_playbooks

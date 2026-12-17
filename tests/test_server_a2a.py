@@ -222,3 +222,16 @@ def test_two_requests_real_factory_no_session_reuse_error(tmp_path, monkeypatch)
     with TestClient(app, raise_server_exceptions=False) as c:
         assert c.get("/clis", headers=h).status_code == 200
         assert c.get("/clis", headers=h).status_code == 200
+
+
+def test_vocabulary_endpoint_requires_the_bearer_token(app_session_factory, monkeypatch):
+    """US-CLIREG-VOCAB-OP-02 AC-01: GET /vocabulary sits behind _require_token
+    like every other catalog read."""
+    monkeypatch.setenv("A2A_BEARER_TOKEN", _TOKEN)
+    app = create_app(app_session_factory)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get("/vocabulary").status_code in (401, 403)
+    assert client.get("/vocabulary", headers={"Authorization": "Bearer wrong-token"}).status_code == 401
+    resp = client.get("/vocabulary", headers=_AUTH)
+    assert resp.status_code == 200
+    assert resp.json() == []        # empty catalog -> empty vocabulary, not an error

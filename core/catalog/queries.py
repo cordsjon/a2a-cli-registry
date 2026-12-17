@@ -113,6 +113,40 @@ def cli_health(session, slug: str):
             "checked_at": c.health_checked_at}
 
 
+def cli_vocabulary(session):
+    """Registered capability vocabulary: the sorted, distinct union of
+    input_types and output_types over the capability rows of ENABLED CLIs.
+
+    One call replaces the adapter's search_cli_catalog + describe_cli-per-slug
+    fan-out (641 calls, 18.6-26.0 s measured 2026-10-27;
+    US-CLIREG-VOCAB-OP-02). Scope matches that fan-out exactly:
+
+    - enabled CLIs only (`Cli.enabled == True`, the filter search_clis applies
+      at the top of this module and the planner applies in planner/search.py) —
+      a port declared only by a disabled CLI is NOT in the vocabulary;
+    - health is irrelevant (an unhealthy-but-enabled CLI's ports still count;
+      "is this tag real?" is a registry-wide question, routability is the
+      planner's);
+    - `unverified:` ports are excluded: core/vocabulary.py quarantines
+      unregistered ports into that namespace and is_edge_eligible() keeps them
+      out of edges/planning, so offering them as valid goal types would invite
+      a plan that can never route.
+
+    Port strings are returned exactly as stored (same split as _cap_row), so a
+    consumer's set matches describe_cli's union byte for byte.
+    """
+    enabled = set(session.exec(select(Cli.slug).where(Cli.enabled == True)).all())  # noqa: E712
+    ports: set[str] = set()
+    for cap in session.exec(select(Capability)).all():
+        if cap.cli_slug not in enabled:
+            continue
+        for csv in (cap.input_types, cap.output_types):
+            for port in (csv or "").split(","):
+                if port and not port.startswith("unverified:"):
+                    ports.add(port)
+    return sorted(ports)
+
+
 def cli_graph(session):
     return [{"from": e.from_slug, "to": e.to_slug, "via_type": e.via_type}
             for e in session.exec(select(CliEdge)).all()]

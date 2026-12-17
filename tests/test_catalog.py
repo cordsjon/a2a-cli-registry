@@ -267,3 +267,42 @@ def test_search_hides_disabled_rows(db):
     db.commit()
     assert [r["slug"] for r in search_clis(db)] == ["live"]
     assert [r["slug"] for r in search_clis(db, "dead")] == []
+
+
+def test_cli_vocabulary_is_the_registered_port_union_over_enabled_clis(db):
+    """US-CLIREG-VOCAB-OP-02 AC-01: one call returns what the adapter used to
+    reconstruct from search_cli_catalog + one describe_cli per slug.
+
+    Scope, in the same order the AC states it: the union of input_types and
+    output_types, no `unverified:` port, nothing from a disabled CLI, and the
+    ports of an enabled-but-unhealthy CLI included (health is the planner's
+    question, not the vocabulary's)."""
+    db.add(Cli(slug="svg2png", lang="python", health_status="healthy"))
+    db.add(Capability(cli_slug="svg2png", intent_tags="convert",
+                      input_types="file:svg", output_types="file:png",
+                      side_effect="none", confidence="declared"))
+    # quarantined ports: core/vocabulary.py admits unregistered ports into the
+    # unverified: namespace and is_edge_eligible() keeps them out of planning
+    db.add(Cli(slug="oddball", lang="python", health_status="healthy"))
+    db.add(Capability(cli_slug="oddball", intent_tags="inspect",
+                      input_types="unverified:file:markdown",
+                      output_types="unverified:db",
+                      side_effect="none", confidence="inferred"))
+    # disabled -> its sole port must NOT appear
+    db.add(Cli(slug="retired", lang="python", enabled=False))
+    db.add(Capability(cli_slug="retired", intent_tags="convert",
+                      input_types="file:retired", output_types="text",
+                      side_effect="none", confidence="declared"))
+    # enabled but unhealthy -> its sole port MUST appear
+    db.add(Cli(slug="flaky", lang="python", health_status="unhealthy"))
+    db.add(Capability(cli_slug="flaky", intent_tags="summarize",
+                      input_types="text", output_types="text:summary",
+                      side_effect="none", confidence="declared"))
+    db.commit()
+
+    vocab = queries.cli_vocabulary(db)
+
+    assert vocab == ["file:png", "file:svg", "text", "text:summary"]
+    assert not [p for p in vocab if p.startswith("unverified:")]
+    assert "file:retired" not in vocab          # disabled CLI contributes nothing
+    assert "text:summary" in vocab              # unhealthy-but-enabled still counts

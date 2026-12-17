@@ -12,6 +12,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
   entries were plain text.
 
 ### Added
+- `get_cli_vocabulary` returns the registered capability vocabulary (the sorted
+  union of input/output ports over enabled CLIs, `unverified:` excluded) in one
+  call, served as MCP tool, A2A skill `get-cli-vocabulary` and `GET /vocabulary`;
+  it replaces a consumer-side `describe_cli` fan-out over the whole catalog.
 - `okf-produce` exports the catalog as an Open Knowledge Format (OKF) bundle
   (Markdown + YAML), consumable by okf-viz / okf-mcp / OKFy and any OKF-aware
   agent. Deterministic (byte-stable re-produce). Typed ports + side-effects ride
