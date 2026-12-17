@@ -21,6 +21,7 @@ from core.adapters.python_adapter import PythonAdapter
 from core.adapters.stub_adapter import StubAdapter
 from core.vocabulary import VocabularyRegistry
 from core.populate import populate
+from core.autodiscover.audit import DEFAULT_AUDIT_LOG
 
 #: The registry the live service actually serves. `cli-registry-serve.sh`
 #: launches `serve` with an explicit `--db $HOME/.hermes/cli-registry.db`, so
@@ -37,6 +38,10 @@ DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".hermes", "cli-registry.db")
 
 #: Honored by cli-registry-serve.sh; same name here so one override moves both.
 DB_ENV_VAR = "REGISTRY_DB"
+
+#: Default for --audit-log, taken from the package that owns the format so the
+#: flag's default and the writer's path cannot drift apart.
+AUTODISCOVER_AUDIT_LOG = DEFAULT_AUDIT_LOG
 
 
 def resolve_db(db: str | None) -> str:
@@ -124,14 +129,35 @@ def _probe_config(cfg: dict) -> dict:
     return {k: p.get(k, d) for k, d in _PROBE_DEFAULTS.items()}
 
 
+#: Commands whose flags must be spelled exactly. argparse accepts any
+#: unambiguous prefix by default, so `--retry-lock` silently satisfies
+#: `--retry-locked` -- and would keep doing so until a later `--retry-lockout`
+#: made it ambiguous and broke a detached hook run at 3am. These two commands
+#: are started by a hook and by a schedule, where a typo has no reader.
+_EXACT_FLAG_COMMANDS = ("autodiscover", "proposals")
+
+
+def _first_positional(argv) -> str | None:
+    for token in argv:
+        if not token.startswith("-"):
+            return token
+    return None
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    parser = argparse.ArgumentParser(prog="a2a-cli-registry")
+    parser = argparse.ArgumentParser(
+        prog="a2a-cli-registry",
+        # Abbreviation matching stays on for every pre-existing command: it is
+        # a published convenience there, and turning it off globally would
+        # break callers [TENET: do-no-harm].
+        allow_abbrev=_first_positional(argv) not in _EXACT_FLAG_COMMANDS,
+    )
     parser.add_argument(
         "command",
         choices=["audit", "discover", "populate", "lifecycle", "serve",
                  "graph", "probe", "overview", "okf-produce", "okf-ingest",
-                 "remediate", "ard-resolve"],
+                 "remediate", "ard-resolve", "autodiscover", "proposals"],
     )
     parser.add_argument(
         "--db", default=None,
@@ -175,7 +201,40 @@ def main(argv=None) -> int:
                         help="[ard-resolve] emit a consumer config snippet (mcp only)")
     parser.add_argument("--check", action="store_true",
                         help="[ard-resolve] self-check: verify own catalog entries are live")
+    parser.add_argument("--now", action="store_true",
+                        help="[autodiscover] run the scan now (required; there is no implicit run)")
+    parser.add_argument("--project", default=None,
+                        help="[autodiscover] scan only this project from the project registry")
+    parser.add_argument("--trigger", choices=["manual", "post-commit"], default="manual",
+                        help="[autodiscover] what started this run (default: manual). "
+                             "'scheduled' is not accepted here; only --scheduled sets it")
+    parser.add_argument("--scheduled", action="store_true",
+                        help="[autodiscover] records trigger 'scheduled'; set only by the schedule")
+    parser.add_argument("--retry-locked", type=int, default=0,
+                        help="[autodiscover] retry a held registry lock this many extra times, "
+                             "30s apart (default: 0)")
+    parser.add_argument("--allow-mass-retire", action="store_true",
+                        help="[autodiscover] override the mass-retire breaker for this run")
+    parser.add_argument("--audit-log", default=AUTODISCOVER_AUDIT_LOG,
+                        help=f"[autodiscover/proposals] run + review log (default: {AUTODISCOVER_AUDIT_LOG})")
+    parser.add_argument("--list", action="store_true",
+                        help="[proposals] list proposals, starvation header first")
+    parser.add_argument("--approve", default=None, metavar="CLI_IDENTITY",
+                        help="[proposals] approve a proposed entry: the only path that writes a cli row")
+    parser.add_argument("--reject", default=None, metavar="CLI_IDENTITY",
+                        help="[proposals] reject a proposed entry")
+    parser.add_argument("--unreject", default=None, metavar="CLI_IDENTITY",
+                        help="[proposals] return a rejected entry to proposed")
+    parser.add_argument("--revoke", default=None, metavar="CLI_IDENTITY",
+                        help="[proposals] revoke an active entry: undo a bad approval")
     args, _rest = parser.parse_known_args(argv)
+    # `parse_known_args` drops an unknown flag silently, so a renamed or
+    # misspelled one becomes a no-op. For these two commands that is a hook
+    # firing with an argument the parser never saw -- refuse instead, before
+    # the lock, before the DB and with no audit record.
+    if args.command in ("autodiscover", "proposals") and _rest:
+        print(f"{args.command}: unknown argument: {_rest[0]}", file=sys.stderr)
+        return 2
     # Normalize once, at the single seam: every `args.db` use below (12 of
     # them) then gets an absolute, expanded path without each call site having
     # to remember to resolve it.
@@ -195,6 +254,78 @@ def main(argv=None) -> int:
                     populate(session, src, _adapters(), vocab, _RealClock(),
                              mass_removal_threshold=_mass_removal_threshold(_cfg),
                              **_populate_options(_cfg))
+        return 0
+
+    if args.command == "autodiscover":
+        # Dispatched above every init_db call: the scan must not open the DB
+        # before it holds the lock, and a refused input must not create a DB
+        # file at all.
+        from core.autodiscover.config import ConfigError
+        from core.autodiscover import run as autodiscover_run
+        if not args.now:
+            print("autodiscover: --now is required", file=sys.stderr)
+            return 2
+        if args.scheduled:
+            args.trigger = "scheduled"
+        try:
+            return autodiscover_run.run_from_args(args)
+        except ConfigError as exc:
+            # One operator line, exit 2, no audit record: a run whose config
+            # never loaded never started.
+            print(f"autodiscover: {exc}", file=sys.stderr)
+            return 2
+        except OSError as exc:
+            print(f"autodiscover: {exc}", file=sys.stderr)
+            return 2
+
+    if args.command == "proposals":
+        from core.autodiscover import audit as ad_audit
+        from core.autodiscover import proposals as ad_proposals
+        verbs = [("list", args.list), ("approve", args.approve),
+                 ("reject", args.reject), ("unreject", args.unreject),
+                 ("revoke", args.revoke)]
+        chosen = [(name, value) for name, value in verbs if value]
+        if len(chosen) != 1:
+            print("proposals: give exactly one of --list/--approve/--reject/"
+                  "--unreject/--revoke", file=sys.stderr)
+            return 2
+        verb, target = chosen[0]
+        if len(args.slug) > 1:
+            print("proposals: --slug may be given at most once", file=sys.stderr)
+            return 2
+        audit_log = os.path.expanduser(args.audit_log)
+        # init_db inside the lock, like okf-ingest: two first-run commands
+        # must not race schema creation.
+        with with_file_lock(_db_lock_path(args.db)):
+            engine = init_db(args.db)
+            with get_session(engine) as session:
+                if verb == "list":
+                    print(ad_proposals.list_proposals(session, audit_log))
+                    return 0
+                now = _RealClock().now()
+                try:
+                    if verb == "approve":
+                        fields = ad_proposals.approve(
+                            session, target, args.slug[0] if args.slug else None, now)
+                        note = None
+                    elif verb == "reject":
+                        fields = ad_proposals.reject(session, target, now)
+                        note = None
+                    elif verb == "unreject":
+                        fields = ad_proposals.unreject(session, target, now)
+                        note = None
+                    else:
+                        fields, note = ad_proposals.revoke(session, target, now)
+                except ad_proposals.ReviewRefused as exc:
+                    print(f"proposals: {exc}", file=sys.stderr)
+                    return 1
+        # Appended AFTER the commit returned, never before: a record for a
+        # transaction that then rolled back would be a lie.
+        ad_audit.append_record(audit_log, ad_audit.review_record(**fields))
+        if note:
+            print(f"proposals: {note}")
+        print(f"proposals: {fields['action']} {fields['cli_identity']} "
+              f"-> {fields['to_state']}")
         return 0
 
     if args.command == "ard-resolve":

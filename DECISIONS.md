@@ -818,3 +818,58 @@
 **Justification:** Operator, session ae770ddd 2026-12-15: funroadtrip and pdf are deferred, we just want to finish the core issues here.
 **Outcome:** applied
 **Ref:** beac720 (HEAD when logged, not the work commit)
+
+
+## Q74 — US-CLIREG-AUTODISCOVER-09 — deviation
+
+**Question:** Story -09 is the operations surface (starvation header, revoke, value check, single-project run) of an autodiscover subsystem that does not exist: `core/autodiscover/` was absent and neither `autodiscover` nor `proposals` was in the command list (`core/cli/main.py:129-134`). Its sibling stories -02..-08, which own detection, reconcile, audit records and the approval flow, are all still `Ready`. What does -09 build?
+**Options considered:** build the four ACs against mocked engine seams and let the siblings replace them / escalate and build nothing until -02..-08 land / build the minimum substrate the four ACs need, in the sibling plan's architecture, so the siblings deepen it rather than rewrite it
+**Chosen:** Build the substrate. `core/autodiscover/` ships with the module split the parent plan specifies (config, scan, audit, reconcile, proposals, run), plus the `CliProposal` table and `try_file_lock`. The four -09 ACs are tested against that real engine; no engine seam is mocked. Sibling-owned depth is deliberately NOT built: the full scan matrix (typer/click groups, the containment and symlink cases), the approval conflict and re-point matrix, the surface snapshot, README/reference-fleet docs, and the sibling stories' own test files.
+**Decided-by:** agent
+**Justification:** Tenet 11, foundation-first: -09 is faucet work resting on an unimplemented foundation, so the foundation it names is what gets built first. Tenet "never mock the seam under test": AC-01 reads a real audit log, AC-02 moves real rows, AC-03 counts a real scan and AC-04 contends for the real sidecar lock — mocking any of those turns the verify lines into no-ops that report false green. Cost of the alternative: a sibling landing the real engine would delete four mocked tests and the ACs would never have been exercised. Trade-off: this worktree now contains code whose owning stories are still open, so -02..-08 must extend these modules rather than create them, and their ACs' depth is still unbuilt.
+**Outcome:** assumed
+**Ref:** 9521c93 (HEAD when logged, not the work commit); plan docs/superpowers/plans/2026-11-15-us-clireg-autodiscover-01-cli-registry-watch-job-auto-detect.md in 00_Governance, Tasks 2/4/5/6/7/8/9/11
+
+
+## Q75 — US-CLIREG-AUTODISCOVER-09 AC-02 — deviation
+
+**Question:** AC-02 requires that after `proposals --revoke`, `describe_cli` returns null for the row. It did not: `search_clis`, the planner and the prober all filter on `enabled`, but `describe_cli` ignored it (`core/catalog/queries.py:93-96`), so a revoked row stayed fully resolvable by name. The guard is parent AC-11, owned by a sibling story. Fix it here or leave the AC red?
+**Options considered:** leave it and report AC-02 as blocked on a sibling / assert the weaker property (state and `enabled` only, not `describe_cli`) / add the `enabled` guard to `describe_cli`
+**Chosen:** Add the guard. `describe_cli` returns None for a row with `enabled=0`.
+**Decided-by:** agent
+**Justification:** Tenet 10, fix-what-you-find: the AC's own verify line names `describe_cli`, so this surfaced inside the requested scope, and asserting the weaker property would have shipped a revoke verb that does not revoke — `describe_cli` is the surface that turns a slug an agent already holds into a `launch_spec`. One line plus a comment; the full suite stays green (897 passed, 2 skipped). Side effect, intended and named: rows with `enabled=0` stop being describable over MCP and `GET /clis/{slug}`, so `hermes-adapter`'s resolve path can no longer reach a disabled row. 750 live rows, of which the disabled ones are affected.
+**Outcome:** assumed
+**Ref:** 9521c93 (HEAD when logged, not the work commit)
+
+
+## Q76 — US-CLIREG-AUTODISCOVER-09 AC-04 — tradeoff
+
+**Question:** AC-04's contract test requires that the hook argv with `--retry-locked` renamed to `--retry-lock` exits 2. argparse accepts any unambiguous prefix by default, so `--retry-lock` parsed happily as `--retry-locked` and the rename-detection test was vacuous. Turn abbreviation matching off where?
+**Options considered:** `allow_abbrev=False` on the whole parser / accept prefix matching and weaken the AC / scope `allow_abbrev=False` to `autodiscover` and `proposals`
+**Chosen:** Scope it. The parser is built with `allow_abbrev=False` only when the first positional is `autodiscover` or `proposals`; every pre-existing command keeps prefix matching.
+**Decided-by:** agent
+**Justification:** These two commands are started by a post-commit hook and a dagu schedule, where a mis-spelled flag has no reader; the others are typed by a human who benefits from abbreviation. Turning it off globally would break callers relying on a published convenience (tenet 4, do-no-harm). The latent failure this prevents: `--retry-lock` works until someone adds a `--retry-lockout`, at which point the abbreviation becomes ambiguous and the detached hook run starts failing with its only trace in `post-commit.log`. Trade-off: the two commands now differ from the rest in flag handling, which is a surprise for an operator who types them by hand.
+**Outcome:** assumed
+**Ref:** 9521c93 (HEAD when logged, not the work commit)
+
+
+## Q77 — US-CLIREG-AUTODISCOVER-09 AC-03 — decided
+
+**Question:** AC-03 makes the dagu schedule artifact conditional on the measured value check: create `ops/dagu/cli-registry-autodiscover.yaml` only if `proposed_new > 0`, and treat `proposed_new == 0` as falsifying the story's premise. What did the run measure, and is the file created?
+**Options considered:** — (the measurement decides)
+**Chosen:** Created. The run against a copy of the live registry on 2026-12-17 measured `proposed_new: 106` and `already_registered: 215` over 38 governed projects, outcome `ok`, 0 errors, 321 detected. The premise holds. The DAG file is committed; it is NOT installed to `~/.config/dagu/dags/`, so no `scheduled` trigger fires yet — turning the schedule on is -05 AC-01's and the operator's.
+**Decided-by:** agent
+**Justification:** Measured, not recalled: `cp ~/.hermes/cli-registry.db /tmp/autodiscover-ac03.db` then `autodiscover --now --config ~/.config/a2a-cli-registry/autodiscover.toml --db /tmp/autodiscover-ac03.db`. The live file was sha256-identical before and after, its `cli` count unchanged at 750 and its `manual-register` count unchanged at 228; the copy gained 106 `cli_proposal` rows, all `proposed`, and no `cli` row. Until the schedule is installed, a 00_Governance CLI committed in a worktree reaches the proposal queue only through a hand-run `autodiscover --now` or a later main-checkout commit that fires the -10 post-commit hook.
+**Outcome:** applied
+**Ref:** 9521c93 (HEAD when logged, not the work commit); ops/dagu/cli-registry-autodiscover.yaml
+
+
+## Q78 — US-CLIREG-AUTODISCOVER-09 — assumption
+
+**Question:** Three flag-level questions the ACs do not settle: is a bare `autodiscover` (no `--now`) a run? how does the schedule record `trigger: scheduled` when `--trigger` refuses that value? what `lang` does an approved row get?
+**Options considered:** — (each is a one-way default)
+**Chosen:** (a) `--now` is required; without it the command exits 2 with one line, so an `autodiscover` typed by accident never walks 38 project trees. (b) `--scheduled` is a separate store_true flag that sets the trigger, which is why `--trigger` can keep refusing `scheduled` as AC-04 requires. (c) approve writes `lang="python"` and `description_provenance=None`, matching what the scanner can actually prove: it detects Python CLIs by AST and nothing else.
+**Decided-by:** agent
+**Justification:** Mirrors decisions D1, D2 and D4 of the parent plan. (c) is the narrow claim: a non-Python CLI is not detectable by this scanner at all, so no row it writes can be another language.
+**Outcome:** assumed
+**Ref:** 9521c93 (HEAD when logged, not the work commit)

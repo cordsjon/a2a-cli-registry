@@ -1,0 +1,5 @@
+# Template only. Every test writes its own config into tmp_path with absolute
+# paths, so no test depends on the cwd a pytest run started from.
+[autodiscover]
+project_registry = "./tests/fixtures/autodiscover/PROJECT_REGISTRY.md"
+projects_root = "./tests/fixtures/autodiscover/projects"

@@ -68,3 +68,32 @@ class Delivery(SQLModel, table=True):
     attempts: int = 0
     delivered: bool = False
     dead_lettered: bool = False
+
+
+class CliProposal(SQLModel, table=True):
+    """A detected-but-unapproved CLI. The ONLY lifecycle authority for an
+    autodiscovered CLI; `cli.enabled` is a projection of it, never the reverse.
+
+    `cli_proposal` rather than SQLModel's default `cliproposal`: the ACs name
+    the table, and the audit records quote it.
+
+    Identity is `<project>:<relpath>:<command_group>` — path plus command
+    group, NOT file content. A file edited in place keeps its identity (its
+    `content_sha256` changes, which is an `updated` event, not a new
+    proposal); a file moved to another directory becomes a new identity whose
+    approval re-points the existing `cli` row.
+    """
+    __tablename__ = "cli_proposal"
+
+    cli_identity: str = Field(primary_key=True)     # <project>:<relpath>:<group>
+    project: str
+    path: str                                       # <projects_root>/<project>/<relpath>, configured form
+    command_group: str                              # typer/click app name, or "__main__"
+    state: str = "proposed"                         # proposed|active|rejected|retired
+    help_text: str = ""
+    subcommands: str = "[]"                         # JSON list[str]
+    content_sha256: str = ""
+    slug: Optional[str] = None                      # set on approve, cleared when re-pointed
+    first_seen_at: float = 0.0
+    last_seen_at: float = 0.0
+    updated_at: float = 0.0

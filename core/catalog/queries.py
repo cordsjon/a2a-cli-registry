@@ -91,8 +91,12 @@ def _search_row(c) -> dict:
 
 
 def describe_cli(session, slug: str, include_launch_spec: bool = False):
+    # `enabled` is checked here, not only in search_clis: a disabled row was
+    # withdrawn, and describe is the surface an agent uses to turn a slug it
+    # already knows into a launch_spec. Without this, revoking an approval
+    # hid the row from search while leaving it fully callable by name.
     c = session.get(Cli, slug)
-    if c is None:
+    if c is None or not c.enabled:
         return None
     out = {"slug": c.slug, "lang": c.lang, "description": c.description,
            "health_status": _norm_health(c.health_status), "capabilities": _caps(session, slug)}

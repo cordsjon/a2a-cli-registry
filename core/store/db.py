@@ -68,3 +68,28 @@ def with_file_lock(path: str):
             yield
         finally:
             portalocker.unlock(fh)
+
+
+@contextmanager
+def try_file_lock(path: str):
+    """Non-blocking sibling of `with_file_lock`: yields True when the exclusive
+    lock was acquired, False when another process holds it.
+
+    `with_file_lock` calls `portalocker.lock(fh, LOCK_EX)`, which BLOCKS. A
+    scan that wants to report `locked` and leave the DB alone can never use
+    it — a blocking acquire eventually succeeds and the outcome is never
+    observed. Hence LOCK_EX | LOCK_NB and a False yield, with the unlock in
+    `finally` guarded so a failed acquire is not unlocked.
+    """
+    with open(path, "a") as fh:
+        acquired = False
+        try:
+            portalocker.lock(fh, portalocker.LOCK_EX | portalocker.LOCK_NB)
+            acquired = True
+        except portalocker.LockException:
+            acquired = False
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                portalocker.unlock(fh)

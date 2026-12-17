@@ -1,0 +1,42 @@
+# owner: infra
+# cli-registry-autodiscover.yaml — nightly AST-only scan of governed projects
+# for CLIs no existing registration path covers.
+#
+# The scan writes `cli_proposal` rows and NEVER a `cli` row: a detected CLI is
+# invisible to every catalog, MCP, A2A and HTTP surface until an operator runs
+#   a2a-cli-registry proposals --approve <cli_identity>
+# at a terminal. Nothing here makes anything agent-callable.
+#
+# SHIPPED, NOT INSTALLED. Copy to ~/.config/dagu/dags/ to enable. Until then no
+# `scheduled` trigger ever fires and the only path to the queue is a hand-run
+# `autodiscover --now` or the US-CLIREG-AUTODISCOVER-10 post-commit hook.
+#
+# Created because the US-CLIREG-AUTODISCOVER-09 AC-03 value check measured
+# proposed_new: 106 / already_registered: 215 against a copy of the live
+# registry on 2026-12-17 — the premise (governed projects gain CLIs no
+# existing path registers) holds. Had that count been 0 this file would not
+# exist.
+#
+# --retry-locked 3: a nightly run contends with populate and probe for the same
+# sidecar lock. Losing it exits 0 with outcome `locked`, so starvation is
+# visible only through the header `proposals --list` prints — check that line,
+# not the exit code.
+
+type: graph
+schedule: "17 3 * * *"
+max_active_runs: 1
+timeout_sec: 1800
+tags:
+  - cli-registry
+  - discovery
+  - maintenance
+
+steps:
+  - name: scan-governed-projects
+    # cd first: dagu runs steps from the dags directory, and --config/--db are
+    # the only paths this command needs.
+    command: >-
+      cd "$HOME" &&
+      a2a-cli-registry autodiscover --now --scheduled --retry-locked 3
+      --config "$HOME/.config/a2a-cli-registry/autodiscover.toml"
+      --db "$HOME/.hermes/cli-registry.db"
