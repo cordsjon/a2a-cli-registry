@@ -15,7 +15,9 @@ import pytest
 from sqlmodel import select
 
 from core.autodiscover import proposals as ad_proposals
-from core.autodiscover.audit import append_record, starvation_header
+from core.autodiscover.audit import (
+    append_record, review_record, starvation_header,
+)
 from core.autodiscover.reconcile import AUTODISCOVER_SOURCE_CLASS
 from core.catalog.queries import describe_cli
 from core.cli.main import main
@@ -146,19 +148,23 @@ def test_header_counts_malformed_lines_as_unreadable(tmp_path):
 
 
 def test_header_ignores_review_records(tmp_path):
-    """A review record between two runs is not a starved run.
+    """A review record between two runs is neither starved nor unreadable.
 
-    Both kinds share the log. A header that counted every line would report
-    an operator rejecting a proposal as starvation.
+    Both kinds share the log, and a review record carries no `outcome` or
+    `started_at` at all -- so a reader that skipped the `kind` filter would
+    count an operator rejecting a proposal as log corruption. The record is
+    built by `review_record` itself, so this test cannot drift from what the
+    writer actually emits.
     """
     log = tmp_path / "runs.jsonl"
     _write_log(log, [
         _run_record(100.0, "ok"),
-        {"kind": "review", "action": "reject", "at": 150.0, "outcome": None,
-         "started_at": None, "cli_identity": "p:scripts/x.py:__main__"},
+        review_record("reject", "p:scripts/x.py:__main__", None,
+                      "proposed", "rejected"),
         _run_record(200.0, "locked"),
     ])
     header = starvation_header(str(log))
+    assert "last successful run: 100.0 (ok)" in header
     assert "locked/failed since: 1" in header
     assert "unreadable" not in header
 
@@ -173,13 +179,46 @@ def test_header_escapes_control_characters_in_started_at(tmp_path):
     assert "\\x1b[31m" in header
 
 
-def test_list_prints_the_header_first(fleet):
-    """`proposals --list` leads with the header, before any proposal block."""
+def test_list_prints_the_header_first(fleet, capsys):
+    """`proposals --list` leads with the header, before any proposal block.
+
+    First, not merely present: an operator scanning the output decides whether
+    to trust the queue from that line, and a header buried under 106 proposal
+    blocks is a header nobody reads.
+    """
     assert fleet.run() == 0
     append_record(fleet.log, _run_record(900.0, "locked"))
-    rc = main(["proposals", "--list", "--db", fleet.db,
-               "--audit-log", fleet.log])
-    assert rc == 0
+    capsys.readouterr()
+    assert main(["proposals", "--list", "--db", fleet.db,
+                 "--audit-log", fleet.log]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("last successful run: ")
+    assert "locked/failed since: 1" in lines[0]
+    # The proposals themselves still follow it.
+    assert any(ALPHA in line for line in lines[1:])
+
+
+def test_list_escapes_control_characters_in_help_text(fleet, tmp_path, capsys):
+    """help_text is a docstring from a file found on disk. An ANSI sequence in
+    it would repaint the screen of the operator deciding whether to trust that
+    very file."""
+    target = fleet.root / "fixture-a" / "scripts" / "alpha_cli.py"
+    target.write_text(
+        'import argparse\n\n\n'
+        'def main() -> int:\n'
+        '    p = argparse.ArgumentParser(description="Alpha \\x1b[31mred")\n'
+        '    p.parse_args()\n'
+        '    return 0\n\n\n'
+        'if __name__ == "__main__":\n'
+        '    raise SystemExit(main())\n'.replace("\\x1b", "\x1b"),
+        encoding="utf-8")
+    assert fleet.run("--project", "fixture-a") == 0
+    capsys.readouterr()
+    assert main(["proposals", "--list", "--db", fleet.db,
+                 "--audit-log", fleet.log]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\\x1b[31mred" in out
 
 
 # --------------------------------------------------------------------------

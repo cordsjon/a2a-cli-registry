@@ -187,10 +187,17 @@ def read_run_records(audit_log: str) -> tuple[list[dict], int]:
         if not isinstance(record, dict):
             unreadable += 1
             continue
-        if "kind" not in record or "outcome" not in record or "started_at" not in record:
+        # `kind` is resolved FIRST. A review record legitimately carries no
+        # `outcome` or `started_at`, so checking those keys before the kind
+        # filter would count every operator review as log corruption -- the
+        # `unreadable` count would climb with each approval.
+        if "kind" not in record:
             unreadable += 1
             continue
         if record["kind"] != "run":
+            continue
+        if "outcome" not in record or "started_at" not in record:
+            unreadable += 1
             continue
         runs.append(record)
     return runs, unreadable
