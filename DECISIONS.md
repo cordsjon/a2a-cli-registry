@@ -1115,3 +1115,47 @@
 **Outcome:** applied
 **Ref:** 5ded7f7 (HEAD when logged, not the work commit)
 **Supersedes:** Q88 — resolved
+
+
+## Q100 — US-CLIREG-AUTODISCOVER-05 AC-03 — deviation
+
+**Question:** AC-03 names the exceptions a failing scan must isolate as SyntaxError, ValueError and RecursionError from ast.parse. On CPython 3.13 a module-level chain of 10 000 unary minuses raises MemoryError ('Parser stack overflowed - Python source too complex to parse'), outside that set. Catch it, or keep the handler to the three types the AC names?
+**Options considered:** widen the caught set to include MemoryError / keep the three and let the run crash on such a file / pre-check source size or nesting before ast.parse
+**Chosen:** widen: _SCAN_FAILURES = (OSError, SyntaxError, ValueError, RecursionError, MemoryError) in core/autodiscover/scan.py
+**Decided-by:** agent
+**Justification:** Measured on 3.13: 'def (:' -> SyntaxError, NUL byte -> SyntaxError (ValueError up to 3.11), 300 nested parens -> SyntaxError, '1' + '+1'*100000 -> RecursionError, '-'*10000 + '1' -> MemoryError. Without the widening the MemoryError escapes scan_project and aborts the whole fleet scan, which is the failure AC-03 exists to prevent; the AC's 'including' reads as non-exhaustive. Catching MemoryError normally hides a real out-of-memory, but here CPython raises it for 'too complex' with memory to spare, the catch is per candidate file, and the blast radius is one project whose scan error retires nothing. Re-logged from 2f7fa0e (its number collided).
+**Outcome:** assumed
+**Ref:** 437fed0 core/autodiscover/scan.py _SCAN_FAILURES; tests/test_autodiscover_run.py test_an_unparseable_file_isolates_only_its_project[parser_overflow]
+
+
+## Q101 — US-CLIREG-AUTODISCOVER-05 AC-01 — tradeoff
+
+**Question:** AC-01: an active entry's run records the content_sha256 change once 'and changes nothing else'. The base refreshed help_text and subcommands for active entries too. Does 'nothing else' freeze help_text/subcommands on the active proposal row, or only forbid touching its cli row?
+**Options considered:** hash only for active / full refresh of the proposal row, cli row untouched / full refresh plus a re-review flag
+**Chosen:** hash only: _refresh_hash_only for active, _refresh for proposed and retired->proposed
+**Decided-by:** agent
+**Justification:** The AC scopes the metadata refresh to proposed entries and names exactly one field for active. proposals --approve copies help_text into cli.description once; refreshing the proposal row alone would leave proposal and live cli row describing the tool differently with no review event between them. Trade-off: an active entry's help_text goes stale against the file; the content-hash updated record signals the file moved on, and --revoke plus re-approval refreshes the text. Re-logged from 2f7fa0e (its number collided).
+**Outcome:** assumed
+**Ref:** 437fed0 core/autodiscover/reconcile.py _refresh_hash_only; tests/test_autodiscover_run.py test_an_active_entry_records_only_its_content_hash
+
+
+## Q102 — US-CLIREG-AUTODISCOVER-05 AC-01 — tradeoff
+
+**Question:** Does 'changes nothing else' for an active entry also freeze last_seen_at on its proposal row?
+**Options considered:** keep updating last_seen_at for every detected entry / freeze it for active
+**Chosen:** keep updating it
+**Decided-by:** agent
+**Justification:** last_seen_at is bookkeeping, not reviewed metadata: --list does not print it and it is never reported in updated, so a rescan of an unchanged tree still reports nothing. Freezing it would make an approved entry indistinguishable from one not seen in months, the one question the field answers. Re-logged from 2f7fa0e (its number collided).
+**Outcome:** assumed
+**Ref:** 437fed0 core/autodiscover/reconcile.py reconcile; tests/test_autodiscover_run.py test_an_unchanged_tree_reports_no_update
+
+
+## Q103 — US-CLIREG-AUTODISCOVER-05 AC-02 — deviation
+
+**Question:** AC-02 opens with 'The job runs on the schedule fixed by the pre-work spec'. No autodiscover pre-work spec exists under docs/specs/; the schedule shipped with US-CLIREG-AUTODISCOVER-09 as ops/dagu/cli-registry-autodiscover.yaml (17 3 * * *, autodiscover --now --scheduled --retry-locked 3), shipped but not installed. Ship or install another schedule here?
+**Options considered:** pin the existing DAG with a test, no new schedule / write a second schedule here / install the DAG into ~/.config/dagu/dags
+**Chosen:** pin the existing DAG: test_the_shipped_schedule_runs_the_same_path_as_scheduled runs the DAG's own argv (host paths swapped) and asserts trigger scheduled
+**Decided-by:** agent
+**Justification:** The DAG is on master since US-09, gated by its AC-03 value check (proposed_new 106 measured 2026-12-17). A second copy would drift; installing it is an operator step the DAG header names. The test makes a renamed flag in the DAG fail here instead of silently at 03:17. Supersedes 2f7fa0e's unlanded Q77, written when the DAG was still on the US-09 branch.
+**Outcome:** applied
+**Ref:** 437fed0 tests/test_autodiscover_run.py test_the_shipped_schedule_runs_the_same_path_as_scheduled; ops/dagu/cli-registry-autodiscover.yaml
