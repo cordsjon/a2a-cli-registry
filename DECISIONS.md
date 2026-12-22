@@ -884,3 +884,25 @@
 **Justification:** It mails only a fixed balance alert to the fixed operator address (DEFAULT_TO), next to a macOS notification, and takes no recipient, subject or body from the caller, so a notify goal cannot carry a planned artifact to a mailbox. It is a notifier with a mail channel, not a mail terminal. Reversible: one manual-provenance UPDATE plus a pin edit in test_action_terminal_sets_pinned_live. Rationale in spec section 2.2. First logged as Q74 in the unlanded commit b39a904 (land refused 2026-12-21: land.check unset); Q74 was taken on master meanwhile, so re-logged here.
 **Outcome:** assumed
 **Ref:** c86ea11 (HEAD when logged, not the work commit)
+
+
+## Q80 — US-CLIREG-AUTODISCOVER-10 — deviation
+
+**Question:** AC-01 describes replacing section 2 of 00_Governance/githooks/post-commit, a file in another managed repo, and also forbids committing that replacement before the operator config exists and AC-31's first run has been made. This runner keeps only this worktree's commit. Where does the new section 2 live?
+**Options considered:** edit the governance hook in place from a governance worktree / ship the replacement here as a standalone hook plus a documented splice, the operator activates it / ship only doc text
+**Chosen:** Ship it here: githooks/cli-autodiscover-post-commit is the new section 2 and a valid standalone hook, scripts/autodiscover_post_commit.py is its spawn step, docs/autodiscover-post-commit.md carries the rollout order and the exact splice. The live governance hook is not touched; the splice stays the operator's last rollout step.
+**Decided-by:** agent
+**Justification:** The rollout gate is unmet on 2026-12-22: the config exists (2026-12-17) but no discovery-runs.jsonl exists and the live DB has no cli_proposal table, so AC-31's run has not happened, and a2a-cli-registry is not on PATH in an agent shell. Editing the governance hook now is exactly the neither-path window AC-01 forbids. Shipping here is also the only way the story's verify line (registry pytest) exercises the real hook text; tests extract the doc's splice block and run it. Same call as the never-landed attempt bfc2a55. Trade-off: activation is a manual operator step, and governance's hook gains a runtime dependency on this checkout (a missing checkout still lets the commit land with a skip line, pinned by a test).
+**Outcome:** assumed
+**Ref:** a57441a
+
+
+## Q81 — US-CLIREG-AUTODISCOVER-10 AC-02 — tradeoff
+
+**Question:** AC-02 names 162 manual-register rows, 113 under 00_Governance/scripts/ (measured 2026-11-09). The live DB has 240 and 158 on 2026-12-22. Assert the literals or the invariant?
+**Options considered:** assert the story's counts / assert invariance and dedup over whatever rows exist
+**Chosen:** Assert invariance: the copied manual-register SELECT is identical before and after the first real run, every governance-scripts row whose file exists and is detected (128 today) is in skipped as already_registered, and no row outside the project is reported.
+**Decided-by:** agent
+**Justification:** The counts move with every hand registration; a literal assertion would fail on drift that AC-02 itself allows (hand-run register_cli.py stays a direct writer). The guarantee AC-02 protects is per row, so per-row assertions are what prove it.
+**Outcome:** applied
+**Ref:** a57441a
