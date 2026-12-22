@@ -1091,3 +1091,15 @@
 **Outcome:** applied
 **Ref:** aca29ef (HEAD when logged, not the work commit)
 **Supersedes:** Q86 — resolved
+
+
+## Q98 — US-CLIREG-AUTODISCOVER-06 AC-01 — deviation
+
+**Question:** An unreadable project_registry file (both config keys present): exit 2 with no audit record, as master had it, or a failed run with a record?
+**Options considered:** exit 2, no record (ConfigError) / failed, record, exit 1
+**Chosen:** Keep: unreadable project_registry file = failed run with one audit record (error_class = OSError class), exit 1, DB never opened; exit 2 only for a missing or empty key
+**Decided-by:** human
+**Justification:** Operator 2026-12-22 /unblock: the starvation header must count a scheduled run against a moved or unreadable registry; exit 2 with no record would starve silently.
+**Outcome:** applied
+**Ref:** 8553d14 (HEAD when logged, not the work commit)
+**Supersedes:** Q87 — resolved
