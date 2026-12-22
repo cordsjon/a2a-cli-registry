@@ -1159,3 +1159,25 @@
 **Justification:** The DAG is on master since US-09, gated by its AC-03 value check (proposed_new 106 measured 2026-12-17). A second copy would drift; installing it is an operator step the DAG header names. The test makes a renamed flag in the DAG fail here instead of silently at 03:17. Supersedes 2f7fa0e's unlanded Q77, written when the DAG was still on the US-09 branch.
 **Outcome:** applied
 **Ref:** 437fed0 tests/test_autodiscover_run.py test_the_shipped_schedule_runs_the_same_path_as_scheduled; ops/dagu/cli-registry-autodiscover.yaml
+
+
+## Q104 — US-CLIREG-AUTODISCOVER-03 — deviation
+
+**Question:** AC-01 requires the approved row's description to be exactly the help_text that `proposals --list` showed. The scanner stores help_text raw and only `--list` escapes control characters, so the operator reviews `wipe\x1b[2Jscreen` while the row stores a real ESC that `search_cli_catalog` and `GET /clis` then serve. Where is that closed?
+**Options considered:** leave printing-time escaping only / escape in approve when writing the cli row / escape in scan.detect_file where the string enters the registry
+**Chosen:** Escape in `scan.detect_file`, once, on the way in: `help_text=_escape_control(help_text)[:_HELP_MAX]`, the cap applied after escaping so it bounds what is stored. One writer, many readers (--list, search_cli_catalog, GET /clis, /overview, OKF export); escaping in approve would leave the proposal row holding the raw sequence. `_escape_control` is idempotent on its own output, so --list printing the stored text again shows the same string.
+**Decided-by:** agent
+**Justification:** Tenet fix-what-you-find: found while verifying AC-01's own clause. Measured on this base before the change: test_ac01_a_control_character_in_the_help_text_is_stored_escaped failed with stored 'wipe\x1b[2Jscreen' (raw ESC) != shown 'wipe\\x1b[2Jscreen'. Re-landed from d6133c9 (worktree d65db292, failed at land 2026-12-17), where it was Q77. Trade-off: a proposal whose help_text already holds a raw control character reports one metadata `updated` on the next run, as the escaped text differs from the stored one.
+**Outcome:** applied
+**Ref:** 730b2a3
+
+
+## Q105 — US-CLIREG-AUTODISCOVER-03 — tradeoff
+
+**Question:** Where do this story's autodiscover fixtures live: a committed tests/fixtures/autodiscover/ tree or built in tmp_path per test?
+**Options considered:** committed fixture tree / build the tree in tmp_path per test
+**Chosen:** Build it in tmp_path. The test file carries `_write_cli`, `_registry` and a `fleet` fixture, which also lets AC-02's symlink case build one root reachable under two names (the live ~/projects symlink vs ~/projects-local resolved form), a shape a committed tree cannot express portably.
+**Decided-by:** agent
+**Justification:** No AC names a fixture path; the verify line names only tests/test_autodiscover_approve.py. Re-landed from d6133c9 (worktree d65db292), where it was Q74. That entry's sibling Q75 (source_class half of the foreign-row test left unpinned) needs no re-log: US-07 landed and reconcile.py now matches foreign rows by slug alone, so the test's exclusion matches shipped code. Its Q76 (last_seen_at is liveness) is covered by Q102.
+**Outcome:** applied
+**Ref:** 730b2a3

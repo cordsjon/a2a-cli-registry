@@ -22,6 +22,11 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and
 - `GET /overview` serves an open, read-only Swagger-style HTML catalog view with fleet health totals, project buckets, client-side filtering, expandable CLI cards, capabilities, and incident edges. The page does not render `launch_spec`.
 
 ### Security
+- Autodiscover escapes C0 control characters out of a scanned CLI's `help_text`
+  at detection, not just when `proposals --list` prints it. An approved row's
+  `description` is now exactly the text the operator reviewed; before, a
+  docstring or `description=` holding an ANSI sequence was stored raw and served
+  that way by `search_cli_catalog`, `GET /clis` and the OKF export.
 - Planner now enforces fail-UNSAFE on **inferred** side-effects: a hop whose
   non-`none` `side_effect` came from inference is excluded from planned chains by
   default (matches spec §8), included only when its class is in

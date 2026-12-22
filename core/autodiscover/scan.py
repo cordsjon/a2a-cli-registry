@@ -13,6 +13,7 @@ import hashlib
 import os
 from dataclasses import dataclass, field
 
+from core.autodiscover.audit import _escape_control
 from core.prober.standalone import (
     classify_standalone,
     _call_name,
@@ -28,7 +29,8 @@ _GROUP_CTORS = {"Typer", "Group"}
 
 #: `help_text` is an operator-facing description, not documentation; the
 #: length cap is `register_cli.py`'s, so an approved row's description looks
-#: like a hand-registered one.
+#: like a hand-registered one. The cap is applied AFTER control-character
+#: escaping, so it bounds what is actually stored.
 _HELP_MAX = 400
 
 
@@ -287,7 +289,13 @@ def detect_file(project: str, project_root: str, projects_root: str, relpath: st
         path=os.path.join(projects_root, project, relpath),
         relpath=relpath,
         command_group=group,
-        help_text=help_text[:_HELP_MAX],
+        # Escaped HERE, where the string enters the registry, not where it is
+        # printed. `proposals --list` escapes for the terminal, so an unescaped
+        # store means the operator approves `wipe\x1b[2Jscreen` while the row
+        # holds a real ESC that `search_cli_catalog` then serves to an agent.
+        # AC-01 (US-CLIREG-AUTODISCOVER-03) requires the stored description to
+        # be exactly the text the listing showed.
+        help_text=_escape_control(help_text)[:_HELP_MAX],
         subcommands=_subcommands(tree, group),
         content_sha256=sha,
         default_slug=_default_slug(relpath),
