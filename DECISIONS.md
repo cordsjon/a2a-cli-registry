@@ -983,3 +983,111 @@
 **Justification:** merge-base..HEAD is empty once the story is on master, which is where the runner runs the verify line, so it would pass vacuously or need a fallback that tests some other commit. A commit message survives the git-land rebase. Section 1 of the governance post-commit hook is not separately diffable by path; this story touches no governance file, so the test allows only githooks/post-commit and at most one tests/ file there. Trade-off: a later commit that mentions this story code in its message is counted as part of the change set.
 **Outcome:** assumed
 **Ref:** 8fec2c5
+
+
+## Q89 — US-CLIREG-AUTODISCOVER-09 — deviation
+
+**Question:** Story -09 is the operations surface (starvation header, revoke, value check, single-project run) of an autodiscover subsystem that does not exist: `core/autodiscover/` was absent and neither `autodiscover` nor `proposals` was in the command list (`core/cli/main.py:129-134`). Its sibling stories -02..-08, which own detection, reconcile, audit records and the approval flow, are all still `Ready`. What does -09 build?
+**Options considered:** build the four ACs against mocked engine seams and let the siblings replace them / escalate and build nothing until -02..-08 land / build the minimum substrate the four ACs need, in the sibling plan's architecture, so the siblings deepen it rather than rewrite it
+**Chosen:** Build the substrate. `core/autodiscover/` ships with the module split the parent plan specifies (config, scan, audit, reconcile, proposals, run), plus the `CliProposal` table and `try_file_lock`. The four -09 ACs are tested against that real engine; no engine seam is mocked. Sibling-owned depth is deliberately NOT built: the full scan matrix (typer/click groups, the containment and symlink cases), the approval conflict and re-point matrix, the surface snapshot, README/reference-fleet docs, and the sibling stories' own test files.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q74 — resolved
+
+
+## Q90 — US-CLIREG-AUTODISCOVER-09 AC-02 — deviation
+
+**Question:** AC-02 requires that after `proposals --revoke`, `describe_cli` returns null for the row. It did not: `search_clis`, the planner and the prober all filter on `enabled`, but `describe_cli` ignored it (`core/catalog/queries.py:93-96`), so a revoked row stayed fully resolvable by name. The guard is parent AC-11, owned by a sibling story. Fix it here or leave the AC red?
+**Options considered:** leave it and report AC-02 as blocked on a sibling / assert the weaker property (state and `enabled` only, not `describe_cli`) / add the `enabled` guard to `describe_cli`
+**Chosen:** Add the guard. `describe_cli` returns None for a row with `enabled=0`.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q75 — resolved
+
+
+## Q91 — US-CLIREG-AUTODISCOVER-09 AC-04 — tradeoff
+
+**Question:** AC-04's contract test requires that the hook argv with `--retry-locked` renamed to `--retry-lock` exits 2. argparse accepts any unambiguous prefix by default, so `--retry-lock` parsed happily as `--retry-locked` and the rename-detection test was vacuous. Turn abbreviation matching off where?
+**Options considered:** `allow_abbrev=False` on the whole parser / accept prefix matching and weaken the AC / scope `allow_abbrev=False` to `autodiscover` and `proposals`
+**Chosen:** Scope it. The parser is built with `allow_abbrev=False` only when the first positional is `autodiscover` or `proposals`; every pre-existing command keeps prefix matching.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q76 — resolved
+
+
+## Q92 — US-CLIREG-AUTODISCOVER-09 — tradeoff
+
+**Question:** Three flag-level questions the ACs do not settle: is a bare `autodiscover` (no `--now`) a run? how does the schedule record `trigger: scheduled` when `--trigger` refuses that value? what `lang` does an approved row get?
+**Options considered:** — (each is a one-way default)
+**Chosen:** (a) `--now` is required; without it the command exits 2 with one line, so an `autodiscover` typed by accident never walks 38 project trees. (b) `--scheduled` is a separate store_true flag that sets the trigger, which is why `--trigger` can keep refusing `scheduled` as AC-04 requires. (c) approve writes `lang="python"` and `description_provenance=None`, matching what the scanner can actually prove: it detects Python CLIs by AST and nothing else.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q78 — resolved
+
+
+## Q93 — US-CLIREG-GOALACTIONS-02 — tradeoff
+
+**Question:** AC-02: the live notify set holds balance_alert_notify, which also emails (through sendmail_cli). Retag it like sendmail_cli, or keep it in notify?
+**Options considered:** retag (drop notify) / keep it in notify
+**Chosen:** Keep it in notify; retag only irc and sendmail_cli, as the story lists. Pinned notify set: {balance_alert_notify, codex_ntfy_bridge}.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q79 — resolved
+
+
+## Q94 — US-CLIREG-AUTODISCOVER-10 — deviation
+
+**Question:** AC-01 describes replacing section 2 of 00_Governance/githooks/post-commit, a file in another managed repo, and also forbids committing that replacement before the operator config exists and AC-31's first run has been made. This runner keeps only this worktree's commit. Where does the new section 2 live?
+**Options considered:** edit the governance hook in place from a governance worktree / ship the replacement here as a standalone hook plus a documented splice, the operator activates it / ship only doc text
+**Chosen:** Ship it here: githooks/cli-autodiscover-post-commit is the new section 2 and a valid standalone hook, scripts/autodiscover_post_commit.py is its spawn step, docs/autodiscover-post-commit.md carries the rollout order and the exact splice. The live governance hook is not touched; the splice stays the operator's last rollout step.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q80 — resolved
+
+
+## Q95 — US-CLIREG-AUTODISCOVER-07 AC-03 — tradeoff
+
+**Question:** AC-03 lists the cases in the order (a) row missing, (b) enabled=0 set by another writer, (c) source_class or path changed. A row that is BOTH drifted and disabled matches (b) and (c). Which reason does the run report?
+**Options considered:** report the drift / report cli_row_disabled_externally / report both reasons as two skipped rows
+**Chosen:** Report the drift. _check_active_row returns on the first match in the order missing -> drifted:source_class -> drifted:path -> disabled_externally, so a drifted row never reports as merely disabled.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q84 — resolved
+
+
+## Q96 — US-CLIREG-AUTODISCOVER-07 AC-01 — tradeoff
+
+**Question:** AC-01 says the review record is appended "under the same lock". Which lock: the audit logs own .lock that run records are appended under, or the registry DB lock the review verb holds while it commits?
+**Options considered:** the audit-log lock, appended after the DB commit returns / extend the DB lock across the audit append
+**Chosen:** The audit-log lock. append_record takes <audit_log>.lock for every record, run and review alike; the append happens after the DB lock is released and the commit has returned.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q85 — resolved
+
+
+## Q97 — US-CLIREG-AUTODISCOVER-07 AC-02 — tradeoff
+
+**Question:** AC-02 wants the reference-fleet config to point at a bundled example registry file and the scan to exit 0 in the suite. What does projects_root point at, and are the paths absolute or relative?
+**Options considered:** repo-relative paths plus a bundled one-CLI example project / absolute paths written at test time / point projects_root at the repo itself
+**Chosen:** Repo-relative paths, matching cli_audit_path beside them in the same file, plus a bundled examples/reference-fleet/projects/example-project/scripts/greet_cli.py and a PROJECT_REGISTRY.md with one Active row. The test chdirs to the repo root (derived from __file__) rather than assuming pytests invocation directory.
+**Decided-by:** human
+**Justification:** Operator blanket approval 2026-12-22: "accept all retry all, otherwise fix"
+**Outcome:** applied
+**Ref:** aca29ef (HEAD when logged, not the work commit)
+**Supersedes:** Q86 — resolved
