@@ -32,6 +32,23 @@ _GROUP_CTORS = {"Typer", "Group"}
 _HELP_MAX = 400
 
 
+#: What "this file cannot be read or parsed" raises. The three the AC names
+#: are SyntaxError, ValueError and RecursionError; the set is wider because
+#: CPython's own parser does not keep to them, and a type missing here is not
+#: a per-project scan error but a crash of the whole run:
+#:
+#:   `1` + `+1` * 100_000   -> RecursionError (ast construction)
+#:   `-` * 10_000 + `1`     -> MemoryError    ("Parser stack overflowed")
+#:   source with a NUL byte -> ValueError on <=3.11, SyntaxError on 3.13
+#:
+#: MemoryError is caught deliberately. Normally it means the process is out of
+#: memory and swallowing it hides that, but the parser raises this same type
+#: for "source too complex" on a machine with memory to spare -- and the
+#: alternative is one pathological file in one project aborting a fleet-wide
+#: scan. The blast radius stays one project: its scan error retires nothing.
+_SCAN_FAILURES = (OSError, SyntaxError, ValueError, RecursionError, MemoryError)
+
+
 @dataclass(frozen=True)
 class Detected:
     cli_identity: str
@@ -301,7 +318,7 @@ def scan_project(project: str, projects_root: str) -> ProjectScan:
             continue
         try:
             outcome = detect_file(project, project_root, projects_root, relpath)
-        except (OSError, SyntaxError, ValueError, RecursionError) as exc:
+        except _SCAN_FAILURES as exc:
             # The project's scan FAILED. Message only, never a traceback: the
             # record is read by an operator, and a traceback would quote
             # source lines of a file the registry has no business echoing.

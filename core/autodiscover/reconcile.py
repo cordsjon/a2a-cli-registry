@@ -70,14 +70,9 @@ def _rows_by_realpath(session) -> dict[str, list[Cli]]:
     return out
 
 
-def _refresh(proposal: CliProposal, d: Detected, now: float,
-             result: ReconcileResult) -> None:
-    """Record every metadata field that changed, then write all of them."""
-    incoming = {
-        "help_text": d.help_text,
-        "subcommands": json.dumps(list(d.subcommands)),
-        "content_sha256": d.content_sha256,
-    }
+def _apply(proposal: CliProposal, incoming: dict, now: float,
+           result: ReconcileResult) -> None:
+    """Record every named field that changed, then write all of them."""
     for fieldname, new in incoming.items():
         old = getattr(proposal, fieldname)
         if old != new:
@@ -85,6 +80,41 @@ def _refresh(proposal: CliProposal, d: Detected, now: float,
                                    "field": fieldname, "old": old, "new": new})
             setattr(proposal, fieldname, new)
             proposal.updated_at = now
+
+
+def _refresh(proposal: CliProposal, d: Detected, now: float,
+             result: ReconcileResult) -> None:
+    """Full metadata refresh -- for an entry still awaiting review.
+
+    The operator reviews `help_text` and `subcommands` at approval time, so
+    while the entry is `proposed` (or returns to `proposed` from `retired`)
+    the queue must show what the file says TODAY, not what it said when it
+    was first detected.
+    """
+    _apply(proposal, {
+        "help_text": d.help_text,
+        "subcommands": json.dumps(list(d.subcommands)),
+        "content_sha256": d.content_sha256,
+    }, now, result)
+
+
+def _refresh_hash_only(proposal: CliProposal, d: Detected, now: float,
+                       result: ReconcileResult) -> None:
+    """Content-hash refresh -- for an entry the operator already approved.
+
+    An `active` entry gets its new `content_sha256` recorded once and nothing
+    else: approval binds to the identity (path + command group), not to file
+    content, so an edit to an approved file stays live without re-review --
+    the trust model `register_cli.py` uses today. Refreshing `help_text` here
+    would quietly rewrite the description a human approved, and the `cli`
+    row's own description (written by approve) would then disagree with the
+    proposal row with no review event between them.
+
+    Storing the hash is what makes it report ONCE: the next run sees the
+    stored value, finds no change, and leaves `updated` empty (AC-07
+    idempotence).
+    """
+    _apply(proposal, {"content_sha256": d.content_sha256}, now, result)
 
 
 def reconcile(session, scans: list[ProjectScan], *, registry_projects: set[str],
@@ -162,7 +192,7 @@ def reconcile(session, scans: list[ProjectScan], *, registry_projects: set[str],
                 _refresh(proposal, d, now, result)
             elif proposal.state == "active":
                 _check_active_row(session, proposal, target, result)
-                _refresh(proposal, d, now, result)
+                _refresh_hash_only(proposal, d, now, result)
             elif proposal.state == "rejected":
                 result.skipped.append({"cli_identity_or_project": d.cli_identity,
                                        "reason": "previously_rejected"})
