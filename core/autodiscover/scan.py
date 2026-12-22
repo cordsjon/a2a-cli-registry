@@ -215,15 +215,22 @@ def _subcommands(tree: ast.Module, group: str) -> tuple[str, ...]:
 
 
 def _default_slug(relpath: str) -> str:
-    """`scripts/foo_cli.py` -> `foo_cli`; `pkgx/cli_main.py` -> `pkgx`.
+    """`scripts/foo_cli.py` -> `foo_cli`; `scripts/a/foo_cli.py` -> `foo_cli`;
+    `pkgx/cli_main.py` -> `pkgx`.
 
     A package's `cli*.py` is the package's entrypoint, so the package name is
-    what an operator would type.
+    what an operator would type. Everything under `scripts/` is named by its
+    filename at ANY depth: keying on the immediate parent directory instead
+    would make the slug follow the directory, so moving `scripts/a/foo_cli.py`
+    to `scripts/b/` would derive `b` where it derived `a` -- a second `cli` row
+    for one tool, which is the whole failure AC-04's slug continuity exists to
+    prevent. `candidates()` yields exactly these two shapes, so the first path
+    component decides which rule applies.
     """
-    head, tail = os.path.split(relpath)
-    if head and os.path.basename(head) != "scripts":
-        return os.path.basename(head)
-    return os.path.splitext(tail)[0]
+    parts = relpath.replace(os.sep, "/").split("/")
+    if len(parts) == 1 or parts[0] == "scripts":
+        return os.path.splitext(parts[-1])[0]
+    return parts[0]
 
 
 def detect_file(project: str, project_root: str, projects_root: str, relpath: str):

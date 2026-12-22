@@ -906,3 +906,14 @@
 **Justification:** The counts move with every hand registration; a literal assertion would fail on drift that AC-02 itself allows (hand-run register_cli.py stays a direct writer). The guarantee AC-02 protects is per row, so per-row assertions are what prove it.
 **Outcome:** applied
 **Ref:** a57441a
+
+
+## Q82 — US-CLIREG-AUTODISCOVER-08 AC-04 — deviation
+
+**Question:** scan._default_slug on master derives a slug from the immediate parent directory, so scripts/a/foo_cli.py yields 'a'. AC-04 requires that approving the same file after a move to scripts/b/ keeps its slug. Change the slug rule?
+**Options considered:** keep the parent-directory rule / name everything under scripts/ by its filename at any depth
+**Chosen:** Name everything under scripts/ by its filename at any depth; a top-level package cli*.py still takes the package name. One hunk in core/autodiscover/scan.py, reason in the docstring.
+**Decided-by:** agent
+**Justification:** proposals.approve re-points the retired autodiscover row only when the new default slug equals the old one. Under the parent-directory rule a move derives a different slug, no conflict arises, and approval inserts a SECOND cli row for one tool, which AC-04 exists to prevent. candidates() yields only scripts/** and top-level <pkg>/cli*.py, so the first path component decides the rule and package slugs are unchanged. Mutation check: with the old rule 3 of 22 guard tests fail (AC-03 re-point, both AC-04). Re-landed from 3cba16a (worktree f40cffc8, failed at land 2026-12-17), where it was Q75; the base it was built on now ships on master byte-identical.
+**Outcome:** applied
+**Ref:** dbef34c (HEAD when logged, not the work commit)
