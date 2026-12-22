@@ -39,11 +39,59 @@ a2a-cli-registry okf-ingest  --bundle ./bundle        # round-trip enriched desc
 a2a-cli-registry graph                                # see the computed call-graph
 A2A_BEARER_TOKEN=secret a2a-cli-registry serve        # serve A2A + MCP (Streamable HTTP at /mcp)
 a2a-cli-registry ard-resolve --base-url http://localhost:8080   # discover endpoints from the ARD catalog
+a2a-cli-registry autodiscover --now --config your-config.toml   # scan for new CLIs and propose them (writes no cli row)
+a2a-cli-registry proposals --list                               # review the queue, lock-starvation header first
 # then browse http://localhost:8080/overview or point Claude Code / any MCP client at http://localhost:8080/mcp
 ```
 
 > `pip install a2a-cli-registry` will work **once the package is published to PyPI**
 > (not yet released — install from source above for now).
+
+### Autodiscover and the proposal queue
+
+`autodiscover` walks the projects named in your project registry, reads each
+candidate's **AST** — it never imports or runs a candidate — and records what it
+finds as a `cli_proposal` row. It never writes a `cli` row. No catalog, MCP,
+A2A or HTTP surface reads `cli_proposal`, so a detected CLI is invisible to
+agents until a human approves it.
+
+```bash
+a2a-cli-registry autodiscover --now --config your-config.toml   # --now is required; there is no implicit run
+a2a-cli-registry autodiscover --now --project 20_agentflow      # scan one project instead of the whole registry
+a2a-cli-registry autodiscover --now --trigger post-commit       # what started this run: manual (default) | post-commit
+a2a-cli-registry autodiscover --now --retry-locked 2            # retry a held registry lock twice more, 30s apart
+a2a-cli-registry autodiscover --now --allow-mass-retire         # override the mass-retire breaker for this run
+a2a-cli-registry autodiscover --now --audit-log ./runs.jsonl    # run + review log (default: ~/.local/state/a2a-cli-registry/discovery-runs.jsonl)
+
+a2a-cli-registry proposals --list                               # one block per proposal
+a2a-cli-registry proposals --approve PROJECT:scripts/x_cli.py:__main__   # the only path that writes a cli row
+a2a-cli-registry proposals --approve PROJECT:scripts/x_cli.py:__main__ --slug my-tool   # default slug is the file stem
+a2a-cli-registry proposals --reject   CLI_IDENTITY              # proposed  -> rejected (sticky; a later scan leaves it)
+a2a-cli-registry proposals --unreject CLI_IDENTITY              # rejected  -> proposed
+a2a-cli-registry proposals --revoke   CLI_IDENTITY              # active    -> rejected: undo a bad approval
+```
+
+**Approval is CLI-only, and it binds to a path, not to content.** There is no op,
+MCP tool, A2A skill or HTTP route that approves anything: an agent that could
+approve its own discovery would close the loop this queue exists to keep open.
+What you approve is `<project>:<relpath>:<command_group>` — so editing the
+approved file in place does **not** require re-approval (its `content_sha256`
+changes, which is recorded as an `updated` event), while moving it to another
+path is a new proposal that needs its own approval. Approve a path only if you
+trust whoever can write to it.
+
+Every state-changing review verb appends a `review` record — action, identity,
+both states, the OS user and whether stdin was a terminal — to the same
+`--audit-log` the runs go to. Readers must filter on `kind`: `run` and `review`
+records share the file. A refused verb writes nothing.
+
+`cli_proposal.state` is the only lifecycle authority, joined to `cli` by slug.
+`cli.enabled` is a projection the registry writes at two moments only — 1 on
+approve, 0 on retire — and only while it still owns the row (`source_class` is
+`autodiscover` and the row's path still resolves to the proposal's path). If
+another writer re-points the row, disables it or takes over its `source_class`,
+the run reports it (`cli_row_drifted:<field>`, `cli_row_disabled_externally`,
+`cli_row_missing`, `duplicate_registration`) and leaves it byte-identical.
 
 ## Configuration
 The config file (`--config`, see `examples/reference-fleet/config.toml`) has two
@@ -58,6 +106,8 @@ zones. **Live** keys are read today and change behavior:
 | `[probe] max_probe_output_bytes` | captured output cap per probe (bytes); exceeding this cap prevents OOM |
 | `[probe] probe_concurrency` | number of parallel health probes |
 | `[probe] staleness_ttl` | time (seconds) before an unprobeable CLI's health becomes `stale`; affects agent-visible health |
+| `[autodiscover] project_registry` | path to the markdown file whose `## Active Projects` table names the projects `autodiscover` scans; required by that command, never defaulted |
+| `[autodiscover] projects_root` | directory each Active row names a subdirectory of; required by that command, never defaulted (a guessed root detects nothing and would retire every entry) |
 
 Keys under a **reserved** section are parsed but not yet consumed. The planner keys await their `plan` command. Editing a reserved key has no effect until then.
 

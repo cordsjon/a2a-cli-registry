@@ -16,6 +16,21 @@ mass_removal = 0.30        # live: populate refuses if >= this fraction of CLIs 
 drop_missing_paths = true   # feed rows whose script is gone are treated as absent (breaker still applies)
 
 # --- live ---
+# Read by `autodiscover` only. Both keys are REQUIRED once that command runs:
+# a missing one is an exit-2 config error naming it, never a guessed default —
+# a scan pointed at the wrong projects_root detects nothing and would read
+# every entry it failed to find as deleted.
+#
+# The paths below are relative to the directory you run the command from, like
+# `cli_audit_path` above, and point at this example's own bundled fleet so
+#   a2a-cli-registry autodiscover --now --config examples/reference-fleet/config.toml
+# works from a clone with nothing else set up. Point them at your own registry
+# and projects root for real use.
+[autodiscover]
+project_registry = "./examples/reference-fleet/PROJECT_REGISTRY.md"  # the `## Active Projects` table
+projects_root = "./examples/reference-fleet/projects"                # each Active row names a directory here
+
+# --- live ---
 [probe]
 probe_timeout = 10            # per-CLI health-probe wall-time budget (seconds)
 max_probe_output_bytes = 65536  # cap on captured probe output (bytes)

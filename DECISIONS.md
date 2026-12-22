@@ -917,3 +917,47 @@
 **Justification:** proposals.approve re-points the retired autodiscover row only when the new default slug equals the old one. Under the parent-directory rule a move derives a different slug, no conflict arises, and approval inserts a SECOND cli row for one tool, which AC-04 exists to prevent. candidates() yields only scripts/** and top-level <pkg>/cli*.py, so the first path component decides the rule and package slugs are unchanged. Mutation check: with the old rule 3 of 22 guard tests fail (AC-03 re-point, both AC-04). Re-landed from 3cba16a (worktree f40cffc8, failed at land 2026-12-17), where it was Q75; the base it was built on now ships on master byte-identical.
 **Outcome:** applied
 **Ref:** dbef34c (HEAD when logged, not the work commit)
+
+
+## Q83 — US-CLIREG-AUTODISCOVER-07 AC-03 — deviation
+
+**Question:** AC-03 mandates the join cli_proposal.slug = cli.slug, never by path, but the base package looks the active entry up by path (rows_by_realpath, then a slug filter). Change the join, or keep the base and read the AC as satisfied because owns_row already compares paths?
+**Options considered:** change the join to session.get(Cli, proposal.slug) / keep the path lookup and treat owns_row as the AC-03 join
+**Chosen:** Changed the join: _check_active_row takes the session and does session.get(Cli, proposal.slug), then compares row.path to the detected realpath as data, adding reason cli_row_drifted:path. The foreign-row set in reconcile() also excludes the entry own row by slug alone, so an own row whose source_class another writer overwrote reads as drift rather than as a foreign already_registered.
+**Decided-by:** agent
+**Justification:** A path lookup cannot find a row another writer re-pointed, so it reports cli_row_missing - the one reason that tells the operator to approve again, which would insert a second cli row for one file. core/populate.py:100-123 sets path on every upsert, so a re-pointed row is the expected case, not a corner. Pinned by test_ownership_needs_the_path_too_and_a_re_pointed_row_reads_as_drift, which asserts the reason is cli_row_drifted:path and not cli_row_missing. Re-landed from 9258618 (worktree 926ede28, failed at land 2026-12-17), where it was Q74.
+**Outcome:** applied
+**Ref:** 094d455 (HEAD when logged, not the work commit)
+
+
+## Q84 — US-CLIREG-AUTODISCOVER-07 AC-03 — tradeoff
+
+**Question:** AC-03 lists the cases in the order (a) row missing, (b) enabled=0 set by another writer, (c) source_class or path changed. A row that is BOTH drifted and disabled matches (b) and (c). Which reason does the run report?
+**Options considered:** report the drift / report cli_row_disabled_externally / report both reasons as two skipped rows
+**Chosen:** Report the drift. _check_active_row returns on the first match in the order missing -> drifted:source_class -> drifted:path -> disabled_externally, so a drifted row never reports as merely disabled.
+**Decided-by:** agent
+**Justification:** Once the row belongs to another feed or points elsewhere, its enabled flag is not the registrys to read, so "it drifted" is the fact the operator acts on and "it is disabled" is a consequence of someone elses bookkeeping. The AC list reads as an enumeration of cases, not a priority order, and reporting both would make one entry occupy two skipped rows, which the AC-04 standoff assertion counts. Base-package order (source_class drift before disabled) kept; only the path case is new. Re-landed from 9258618 (worktree 926ede28, failed at land 2026-12-17), where it was Q75.
+**Outcome:** assumed
+**Ref:** 094d455 (HEAD when logged, not the work commit)
+
+
+## Q85 — US-CLIREG-AUTODISCOVER-07 AC-01 — tradeoff
+
+**Question:** AC-01 says the review record is appended "under the same lock". Which lock: the audit logs own .lock that run records are appended under, or the registry DB lock the review verb holds while it commits?
+**Options considered:** the audit-log lock, appended after the DB commit returns / extend the DB lock across the audit append
+**Chosen:** The audit-log lock. append_record takes <audit_log>.lock for every record, run and review alike; the append happens after the DB lock is released and the commit has returned.
+**Decided-by:** agent
+**Justification:** Read the AC as naming the lock that serialises writers of that file, which is the invariant a shared JSONL needs. Appending inside the DB lock would record a transaction before it was known to have committed, so a crash between write and commit would leave a record for a review that never happened - the lie the base packages ordering comment rejects. Trade-off accepted: a crash between commit and append loses the record instead, which the kind filter and the unreadable count make visible. Pinned by test_approve_then_reject_append_exactly_two_review_records. Re-landed from 9258618 (worktree 926ede28, failed at land 2026-12-17), where it was Q76.
+**Outcome:** assumed
+**Ref:** 094d455 (HEAD when logged, not the work commit)
+
+
+## Q86 — US-CLIREG-AUTODISCOVER-07 AC-02 — tradeoff
+
+**Question:** AC-02 wants the reference-fleet config to point at a bundled example registry file and the scan to exit 0 in the suite. What does projects_root point at, and are the paths absolute or relative?
+**Options considered:** repo-relative paths plus a bundled one-CLI example project / absolute paths written at test time / point projects_root at the repo itself
+**Chosen:** Repo-relative paths, matching cli_audit_path beside them in the same file, plus a bundled examples/reference-fleet/projects/example-project/scripts/greet_cli.py and a PROJECT_REGISTRY.md with one Active row. The test chdirs to the repo root (derived from __file__) rather than assuming pytests invocation directory.
+**Decided-by:** agent
+**Justification:** The config is a published example a reader copies, and the file already writes cli_audit_path relative, so a second convention in one file would be the surprise. Pointing projects_root at the repo itself would make the example scan the registrys own scripts/ tree and propose its internals. Trade-off: the documented command only works from the repo root, which the README line and the configs own comment both state. test_reference_fleet_config_runs_autodiscover_to_exit_zero asserts the detection and the empty cli table too, since exit 0 alone is also true of a fleet that found nothing. Re-landed from 9258618 (worktree 926ede28, failed at land 2026-12-17), where it was Q77.
+**Outcome:** assumed
+**Ref:** 094d455 (HEAD when logged, not the work commit)
