@@ -961,3 +961,25 @@
 **Justification:** The config is a published example a reader copies, and the file already writes cli_audit_path relative, so a second convention in one file would be the surprise. Pointing projects_root at the repo itself would make the example scan the registrys own scripts/ tree and propose its internals. Trade-off: the documented command only works from the repo root, which the README line and the configs own comment both state. test_reference_fleet_config_runs_autodiscover_to_exit_zero asserts the detection and the empty cli table too, since exit 0 alone is also true of a fleet that found nothing. Re-landed from 9258618 (worktree 926ede28, failed at land 2026-12-17), where it was Q77.
 **Outcome:** assumed
 **Ref:** 094d455 (HEAD when logged, not the work commit)
+
+
+## Q87 — US-CLIREG-AUTODISCOVER-06 AC-01 — deviation
+
+**Question:** An unreadable project_registry file (both config keys present): exit 2 with no audit record, as master had it, or a failed run with a record?
+**Options considered:** exit 2, no record (ConfigError) / failed, record, exit 1
+**Chosen:** Failed run with one record (error_class = the OSError class, e.g. FileNotFoundError), exit 1, DB never opened. Exit 2 stays for a missing or empty key.
+**Decided-by:** agent
+**Justification:** AC-03 defines exit 2 for a missing key only; AC-01 makes a registry that yields no project a failed run with a record. With exit 2 and no record, a scheduled run against a moved or unreadable registry would starve without the starvation header ever counting it, which is what the header exists to catch. read_project_registry now raises the OSError instead of wrapping it in ConfigError, and run.py catches it. Pinned by test_ac01_registry_yielding_no_project_fails_without_opening_the_db[missing_file]. The 2026-12-17 attempt (worktree 9efa1767, unlanded) made the same call as its Q74. Reversible: one except clause.
+**Outcome:** assumed
+**Ref:** 8fec2c5
+
+
+## Q88 — US-CLIREG-AUTODISCOVER-06 AC-04 — tradeoff
+
+**Question:** How does a test assert the change set of a story whose commits are rebased by git-land and later sit on master among other stories?
+**Options considered:** merge-base..HEAD diff / commits whose message carries the story code / working-tree diff
+**Chosen:** Collect the paths of every commit on HEAD whose message carries US-CLIREG-AUTODISCOVER-06, in this repo, in 00_Governance (minus BACKLOG.md, which only carries plane-runner state edits) and in hermes-adapter and plugins/a2a. Fail if no commit carries the code here (never vacuous); skip only when the tree is not a git checkout.
+**Decided-by:** agent
+**Justification:** merge-base..HEAD is empty once the story is on master, which is where the runner runs the verify line, so it would pass vacuously or need a fallback that tests some other commit. A commit message survives the git-land rebase. Section 1 of the governance post-commit hook is not separately diffable by path; this story touches no governance file, so the test allows only githooks/post-commit and at most one tests/ file there. Trade-off: a later commit that mentions this story code in its message is counted as part of the change set.
+**Outcome:** assumed
+**Ref:** 8fec2c5
