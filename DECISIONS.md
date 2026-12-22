@@ -1103,3 +1103,15 @@
 **Outcome:** applied
 **Ref:** 8553d14 (HEAD when logged, not the work commit)
 **Supersedes:** Q87 — resolved
+
+
+## Q99 — US-CLIREG-AUTODISCOVER-06 AC-04 — tradeoff
+
+**Question:** How does a test assert the change set of a story whose commits are rebased by git-land and later sit on master among other stories?
+**Options considered:** merge-base..HEAD diff / commits whose message carries the story code / working-tree diff
+**Chosen:** Keep: change set = paths of every HEAD commit whose message carries US-CLIREG-AUTODISCOVER-06, across a2a-cli-registry, 00_Governance (minus BACKLOG.md), hermes-adapter and plugins/a2a; fail when none found, skip only outside a git checkout
+**Decided-by:** human
+**Justification:** Operator 2026-12-22 /unblock: merge-base and working-tree diffs are empty once the story is on master, where the runner verifies, so they pass vacuously; the story code survives the git-land rebase. Accepted trade-off: a later commit naming the story is counted (errs strict).
+**Outcome:** applied
+**Ref:** 5ded7f7 (HEAD when logged, not the work commit)
+**Supersedes:** Q88 — resolved
