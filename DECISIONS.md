@@ -864,7 +864,7 @@
 **Ref:** 9521c93 (HEAD when logged, not the work commit); ops/dagu/cli-registry-autodiscover.yaml
 
 
-## Q78 — US-CLIREG-AUTODISCOVER-09 — assumption
+## Q78 — US-CLIREG-AUTODISCOVER-09 — tradeoff
 
 **Question:** Three flag-level questions the ACs do not settle: is a bare `autodiscover` (no `--now`) a run? how does the schedule record `trigger: scheduled` when `--trigger` refuses that value? what `lang` does an approved row get?
 **Options considered:** — (each is a one-way default)
