@@ -289,6 +289,12 @@ def test_unavailable_store_skips_with_a_named_reason(tmp_path, broken, fragment)
         env["A2A_CLI_REGISTRY_BIN"] = str(stub)
     elif broken != "bin-missing":
         env["A2A_CLI_REGISTRY_BIN"] = str(stub)
+    else:
+        # The inherited PATH may hold a real a2a-cli-registry (another venv's bin on the
+        # host): drop those dirs, or `command -v` finds it and the hook starts.
+        env["PATH"] = os.pathsep.join(
+            d for d in env["PATH"].split(os.pathsep)
+            if not os.access(os.path.join(d, "a2a-cli-registry"), os.X_OK))
     repo = _scratch_repo(tmp_path, env)
 
     res = _commit(repo, env, add=[("scripts/new_cli.py", "import argparse\n")])
