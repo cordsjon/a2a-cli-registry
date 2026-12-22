@@ -599,6 +599,7 @@ EXPECTED_OPS = [
     "describe_cli",
     "get_cli_health",
     "get_cli_graph",
+    "get_cli_vocabulary",   # US-CLIREG-VOCAB-OP-02: read-only port union
     "plan_cli_chain",
     "list_playbooks",
     "suggest_playbook",
@@ -610,6 +611,7 @@ EXPECTED_A2A_SKILLS = sorted([
     "describe-cli",
     "get-cli-health",
     "get-cli-graph",
+    "get-cli-vocabulary",
     "plan-cli-chain",
     "list-playbooks",
     "suggest-playbook",
@@ -625,6 +627,7 @@ EXPECTED_ROUTES = sorted([
     "/clis",
     "/clis/{slug}",
     "/graph",
+    "/vocabulary",
     "/playbooks",
     "/playbooks/{slug}",
     "/a2a",

@@ -230,7 +230,7 @@ def test_vocabulary_endpoint_requires_the_bearer_token(app_session_factory, monk
     monkeypatch.setenv("A2A_BEARER_TOKEN", _TOKEN)
     app = create_app(app_session_factory)
     client = TestClient(app, raise_server_exceptions=False)
-    assert client.get("/vocabulary").status_code in (401, 403)
+    assert client.get("/vocabulary").status_code == 401
     assert client.get("/vocabulary", headers={"Authorization": "Bearer wrong-token"}).status_code == 401
     resp = client.get("/vocabulary", headers=_AUTH)
     assert resp.status_code == 200
