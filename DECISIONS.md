@@ -853,7 +853,7 @@
 **Ref:** 9521c93 (HEAD when logged, not the work commit)
 
 
-## Q77 — US-CLIREG-AUTODISCOVER-09 AC-03 — decided
+## Q77 — US-CLIREG-AUTODISCOVER-09 AC-03 — gate-resolution
 
 **Question:** AC-03 makes the dagu schedule artifact conditional on the measured value check: create `ops/dagu/cli-registry-autodiscover.yaml` only if `proposed_new > 0`, and treat `proposed_new == 0` as falsifying the story's premise. What did the run measure, and is the file created?
 **Options considered:** — (the measurement decides)
