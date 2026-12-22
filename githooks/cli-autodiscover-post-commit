@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Section 2 of 00_Governance/githooks/post-commit, after US-CLIREG-AUTODISCOVER-10.
+#
+# Shipped from a2a-cli-registry because the registry owns the autodiscover
+# contract; see docs/autodiscover-post-commit.md for the splice and the rollout
+# order (the operator config of AC-31 must exist FIRST, or every commit only
+# prints a skip line and a new governance CLI reaches neither path).
+#
+# Also a standalone post-commit hook: point a repo's core.hooksPath at a
+# directory holding a `post-commit` symlink to this file and it is the whole
+# hook. tests/test_autodiscover_hook.py wires it exactly that way, so the file
+# the operator splices is the file the suite exercises.
+#
+# Deliberately thin: cwd (the committing checkout, NOT a fixed $ROOT) and stderr
+# are all this layer contributes. The work is in the Python step, which detaches
+# the scan with Popen(start_new_session=True) -- macOS ships no setsid and
+# nohup+disown does not detach here, so bash cannot do it.
+set -uo pipefail
+
+# Resolve $0 through symlinks before deriving the repo root: this file is
+# REACHED as a symlink (a core.hooksPath dir, or .git/hooks/post-commit), so
+# `dirname $0` is the link's directory, not the checkout's githooks/. macOS has
+# no `readlink -f`, hence the loop.
+src="$0"
+while [[ -L "$src" ]]; do
+  link_dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ "$src" == /* ]] || src="$link_dir/$src"
+done
+HERE="$(cd -P "$(dirname "$src")/.." && pwd)"
+STEP="$HERE/scripts/autodiscover_post_commit.py"
+
+if [[ -x "$HERE/.venv/bin/python" ]]; then PY="$HERE/.venv/bin/python"
+elif [[ -x "$HERE/.venv/Scripts/python.exe" ]]; then PY="$HERE/.venv/Scripts/python.exe"  # Windows
+elif command -v python3 >/dev/null 2>&1; then PY="$(command -v python3)"
+else
+  echo "post-commit: cli autodiscover skipped: no python3 for $STEP" >&2
+  exit 0
+fi
+
+if [[ ! -f "$STEP" ]]; then
+  echo "post-commit: cli autodiscover skipped: step not found: $STEP" >&2
+  exit 0
+fi
+
+# The step always returns 0; `|| true` keeps an interpreter-level failure
+# (a syntax error after a bad edit) from leaving a non-zero post-commit.
+"$PY" "$STEP" || true
+exit 0
