@@ -67,12 +67,15 @@ def read_project_registry(path: str) -> tuple[list[str], list[str]]:
 
     A missing heading or an empty table yields ([], []); the caller decides
     that this ends the run `failed` rather than retiring everything.
+
+    An unreadable file raises OSError, NOT ConfigError: the keys were present,
+    so the run started, and a registry that yields no project is a `failed`
+    run with a record (US-CLIREG-AUTODISCOVER-06 AC-01). As a ConfigError it
+    would exit 2 with no record, and a scheduled run against a moved registry
+    would starve without the starvation header ever counting it.
     """
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError as exc:
-        raise ConfigError(f"config: cannot read project registry: {exc}") from exc
+    with open(path, "r", encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
 
     valid: list[str] = []
     invalid: list[str] = []

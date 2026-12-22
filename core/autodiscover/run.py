@@ -46,6 +46,14 @@ class _RealClock:
         time.sleep(seconds)
 
 
+def _first_line(exc: BaseException) -> str:
+    """First line of the exception text, or its class name when it has none.
+    `str(exc).splitlines()[0]` raised IndexError on an empty message, so a
+    failed run crashed instead of writing its record."""
+    lines = str(exc).splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
 def _db_lock_path(db_path: str) -> str:
     """The lock every mutating registry command already uses. Shared on
     purpose: a scan must contend with populate and probe, not sidestep them."""
@@ -61,7 +69,13 @@ def run_autodiscover(*, db: str, config: AutodiscoverConfig, audit_log: str,
     clock = clock or _RealClock()
     stdout = stdout or sys.stdout
 
-    valid, invalid = read_project_registry(config.project_registry)
+    try:
+        valid, invalid = read_project_registry(config.project_registry)
+        registry_error = None
+    except OSError as exc:
+        # The keys were there, so the run started: it ends `failed` with a
+        # record below, like an empty registry, instead of exit 2 without one.
+        valid, invalid, registry_error = [], [], exc
     if only_project is not None:
         # Checked here, before the lock and before init_db: an unknown project
         # must not create a DB file or leave an audit record.
@@ -86,9 +100,14 @@ def run_autodiscover(*, db: str, config: AutodiscoverConfig, audit_log: str,
         # everything would be the alternative reading.
         record["outcome"] = "failed"
         record["finished_at"] = clock.now()
-        record["errors"] = [{
-            "project": "", "error_class": "EmptyProjectRegistry",
-            "message": f"no valid projects in {config.project_registry}"}]
+        if registry_error is not None:
+            record["errors"] = [{
+                "project": "", "error_class": type(registry_error).__name__,
+                "message": _first_line(registry_error)}]
+        else:
+            record["errors"] = [{
+                "project": "", "error_class": "EmptyProjectRegistry",
+                "message": f"no valid projects in {config.project_registry}"}]
         audit.append_record(audit_log, record)
         print("autodiscover: project registry yielded no valid projects",
               file=sys.stderr)
@@ -97,7 +116,12 @@ def run_autodiscover(*, db: str, config: AutodiscoverConfig, audit_log: str,
     attempts = 1
     while True:
         scans = [scan_project(name, config.projects_root) for name in selected]
-        record["detected"] = sorted(d.cli_identity for s in scans for d in s.detected)
+        # The design note's schema: one object per detection, not a bare id.
+        record["detected"] = sorted(
+            ({"cli_identity": d.cli_identity, "project": d.project,
+              "path": d.path, "command_group": d.command_group}
+             for s in scans for d in s.detected),
+            key=lambda item: item["cli_identity"])
         with try_file_lock(_db_lock_path(db)) as acquired:
             if acquired:
                 try:
@@ -114,7 +138,7 @@ def run_autodiscover(*, db: str, config: AutodiscoverConfig, audit_log: str,
                     record["finished_at"] = clock.now()
                     record["errors"].append({"project": "",
                                              "error_class": type(exc).__name__,
-                                             "message": str(exc).splitlines()[0]})
+                                             "message": _first_line(exc)})
                     audit.append_record(audit_log, record)
                     print(f"autodiscover: {type(exc).__name__}: {exc}",
                           file=sys.stderr)
