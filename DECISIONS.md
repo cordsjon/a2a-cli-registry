@@ -1181,3 +1181,25 @@
 **Justification:** No AC names a fixture path; the verify line names only tests/test_autodiscover_approve.py. Re-landed from d6133c9 (worktree d65db292), where it was Q74. That entry's sibling Q75 (source_class half of the foreign-row test left unpinned) needs no re-log: US-07 landed and reconcile.py now matches foreign rows by slug alone, so the test's exclusion matches shipped code. Its Q76 (last_seen_at is liveness) is covered by Q102.
 **Outcome:** applied
 **Ref:** 730b2a3
+
+
+## Q106 — US-CLIREG-AUTODISCOVER-02 AC-01 — tradeoff
+
+**Question:** AC-01 justifies proposing __main__-guarded argparse modules with a 2026-11-09 measurement (212 governance scripts, 137 standalone with a __main__ guard, 1 typer/click). The numbers have drifted. Does the conclusion hold, and should the measurement be a test?
+**Options considered:** pin the counts in a committed test / re-measure once and record / take the figures on trust
+**Chosen:** Re-measured once on 2026-12-17 with this repo classify_standalone + _has_main_guard: 249 files, 168 standalone with a __main__ guard, 0 with a module-level typer/click group. A typer/click-only heuristic would find 0 of 168, so the AC conclusion is stronger, not weaker. No committed test.
+**Decided-by:** agent
+**Justification:** A test asserting counts in a different repository fails on that repository next commit and couples this suite to a path AC-19 forbids hardcoding. The figure is rationale, not behaviour; the behaviour is pinned by test_ac01_main_guarded_argparse_is_proposed_as_main on local fixtures. Re-filed from 7c1d571 (worktree 3587930f), where it was Q90; that number is now taken by an AUTODISCOVER-09 entry.
+**Outcome:** applied
+**Ref:** 5b0a63e
+
+
+## Q107 — US-CLIREG-AUTODISCOVER-02 — tradeoff
+
+**Question:** AC-01 names a fixture project registry and fixture projects. Commit them under tests/fixtures/autodiscover/ or build them in tmp_path?
+**Options considered:** committed fixture tree / built in tmp_path per test
+**Chosen:** Built in tmp_path from module-level source constants in tests/test_autodiscover_detect.py, same choice and reasons as Q105 for story 03.
+**Decided-by:** agent
+**Justification:** Beyond Q105: a fresh tmp dir is what makes the AC-01 never-imported sentinel proof sound, since a stale sentinel in a committed tree would be indistinguishable from a pass. Cost: fixture sources are strings, so a typo surfaces as a detection assertion failure, not at lint time. Re-filed from 7c1d571, where it was Q91.
+**Outcome:** applied
+**Ref:** 5b0a63e
