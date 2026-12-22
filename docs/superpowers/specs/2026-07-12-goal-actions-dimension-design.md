@@ -208,6 +208,39 @@ never silently dropped, never routed to a wrong terminal.
 > reserved for the distinct `notify` action. Revisit the map when a second `external`
 > terminal is registered (the map is the single place to update).
 
+**Revisit check RUN 2026-12-21 (US-CLIREG-GOALACTIONS-02 AC-02).** Live
+`~/.hermes/cli-registry.db`, 762 `cli` rows, 584 slugs with capability rows. Before:
+`email → {irc, send_mail}` (a pure `email` goal could plan `['irc']`), `notify →
+{balance_alert_notify, codex_ntfy_bridge, sendmail_cli}`, `webhook → {}`, `file_write →
+{ingest_prompts, ingest_prompts-2, register}`. The map stays unchanged. The data was
+retagged instead, by the §4 operator-note procedure: backup
+`cli-registry.db.bak-20261221-184641-pre-goalactions02-retag`, one transaction per slug,
+each asserting 1 affected row = the census row count, and `provenance='manual'` so a feed
+re-run cannot restore the old tags.
+- `irc`: `search,tail,send` → `search,tail`. It sends IRC channel messages, not mail.
+- `sendmail_cli`: `send-email,attach-file,notify` → `send-email,attach-file`. A `notify`
+  goal plans no mail.
+
+After: `email → {send_mail}`, `notify → {balance_alert_notify, codex_ntfy_bridge}`,
+`webhook → {}`, `file_write → {ingest_prompts, ingest_prompts-2, register}`, pinned exactly
+by `test_action_terminal_sets_pinned_live`. That test is meant to go red when a new carrier
+of a map tag is registered. Re-run this check then, and update the pin only after deciding.
+Re-run 2026-12-22 before landing: 762 `cli` rows, 612 slugs with capability rows, `irc` and
+`sendmail_cli` one capability row each, all four sets unchanged.
+
+- **`notify` keeps `balance_alert_notify`.** It does email, through `sendmail_cli`, but only
+  a fixed DeepSeek balance alert to the fixed operator address (`DEFAULT_TO`), next to a
+  macOS notification. It takes no recipient, subject or body from the caller, so a
+  `notify` goal cannot make it carry a planned artifact to a mailbox. It is a notifier whose
+  channels include mail, not a mail terminal. Assumed and logged in `DECISIONS.md`.
+- **`file_write` carriers are justified, not retagged.** All three are `writes-fs`, tagged
+  `persist`, and write only local state: `ingest_prompts` / `ingest_prompts-2` persist
+  classified transcript rows into a local SQLite DB, and `register` records a poster HTML
+  file into poster-engine history and optionally copies it into the output dir. That write
+  is exactly what a `file_write` goal asks for. §2.7 self-authorisation stays slug-scoped and
+  final-position only, so none of them can be passed through as an intermediate hop, and
+  none reaches outside the host.
+
 ### 2.3 Artifact-vs-confirmation resolution (Codex REFUTED the naive predicate)
 Codex's fatal finding: `send_mail` both consumes AND outputs `text`, so a naive
 `produces goal_out` test lets a one-hop `send_mail` satisfy `goal_out=text` even when

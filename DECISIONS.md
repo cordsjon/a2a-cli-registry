@@ -873,3 +873,14 @@
 **Justification:** Mirrors decisions D1, D2 and D4 of the parent plan. (c) is the narrow claim: a non-Python CLI is not detectable by this scanner at all, so no row it writes can be another language.
 **Outcome:** assumed
 **Ref:** 9521c93 (HEAD when logged, not the work commit)
+
+
+## Q79 — US-CLIREG-GOALACTIONS-02 — tradeoff
+
+**Question:** AC-02: the live notify set holds balance_alert_notify, which also emails (through sendmail_cli). Retag it like sendmail_cli, or keep it in notify?
+**Options considered:** retag (drop notify) / keep it in notify
+**Chosen:** Keep it in notify; retag only irc and sendmail_cli, as the story lists. Pinned notify set: {balance_alert_notify, codex_ntfy_bridge}.
+**Decided-by:** agent
+**Justification:** It mails only a fixed balance alert to the fixed operator address (DEFAULT_TO), next to a macOS notification, and takes no recipient, subject or body from the caller, so a notify goal cannot carry a planned artifact to a mailbox. It is a notifier with a mail channel, not a mail terminal. Reversible: one manual-provenance UPDATE plus a pin edit in test_action_terminal_sets_pinned_live. Rationale in spec section 2.2. First logged as Q74 in the unlanded commit b39a904 (land refused 2026-12-21: land.check unset); Q74 was taken on master meanwhile, so re-logged here.
+**Outcome:** assumed
+**Ref:** c86ea11 (HEAD when logged, not the work commit)

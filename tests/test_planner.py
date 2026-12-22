@@ -353,6 +353,31 @@ def test_max_one_verb_per_live_terminal():
     )
 
 
+@_pytest.mark.skipif(not _os.path.exists(_LIVE_REGISTRY_DB),
+                     reason="live registry ~/.hermes/cli-registry.db not present")
+def test_action_terminal_sets_pinned_live():
+    # US-CLIREG-GOALACTIONS-02 AC-02 (spec §2.2), RED-first: the exact terminal
+    # set per verb on the LIVE registry. Measured RED before the retag: email
+    # was {irc, send_mail} (irc carried 'send' for IRC messages) and notify held
+    # sendmail_cli. This test is MEANT to go red whenever a new carrier of a map
+    # tag is registered — spec §2.2 says to revisit the map then; update the pin
+    # only after that decision, never to make it green.
+    from sqlmodel import Session, create_engine
+
+    engine = create_engine(f"sqlite:///{_LIVE_REGISTRY_DB}")
+    with Session(engine) as session:
+        caps = _cap_index(session)
+    got = {verb: _action_terminals(caps, [verb])
+           for verb in ("email", "notify", "webhook", "file_write")}
+    assert got["email"] == {"send_mail"}
+    # a notify goal plans no mail (spec §2.2)
+    assert not got["notify"] & {"send_mail", "sendmail_cli"}
+    assert got["notify"] == {"balance_alert_notify", "codex_ntfy_bridge"}
+    assert got["webhook"] == set()
+    # self-authorising persist terminals, justified in spec §2.2, not retagged
+    assert got["file_write"] == {"ingest_prompts", "ingest_prompts-2", "register"}
+
+
 def test_compound_goal_plans_producer_then_mailer_via_persisted_edge(db):
     # §2.3/§2.4 core predicate, isolated from §2.5 synthesis by a PERSISTED edge.
     _mail_fleet(db)
